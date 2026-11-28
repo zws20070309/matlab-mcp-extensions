@@ -23,13 +23,23 @@ if nargin < 3, tag = ''; end
 if nargin < 2, paramsJsonArray = ''; end
 if nargin < 1, scriptPath = ''; end
 parts = mcp_split_json(paramsJsonArray);
+% Mirror the core's '[]' normalization: an all-'[]' payload is one EMPTY_SLOT
+% to the core (skipped=1), so planned must count it as 1 too or the printed
+% planned=0 / skipped=1 pair contradicts the manifest's count=1.
+if strcmp(strtrim(mcp_str(paramsJsonArray)), '[]')
+    parts = {'[]'};
+end
 n = numel(parts);
 if n == 0
     n = 1;
 end
 [sweepId, jobIds, skipped] = mcp_sweep_core(scriptPath, paramsJsonArray, tag, ...
     numWorkers, gpu, attachedFiles, name);
-fprintf('sweepId=%s\nplanned=%d submitted=%d skipped=%d\n', sweepId, numel(parts), numel(jobIds), numel(skipped));
+% planned must come out of the normalized n, not numel(parts): for a ''
+% payload parts is empty while one plain job IS submitted, and printing
+% planned=0 submitted=1 contradicted the manifest's count=1 (caught in the
+% round-8 audit while re-verifying the '[]' normalization).
+fprintf('sweepId=%s\nplanned=%d submitted=%d skipped=%d\n', sweepId, n, numel(jobIds), numel(skipped));
 fprintf('manifest=%s\n', fullfile(mcp_ext_root(), 'sweeps', [sweepId '.json']));
 cap = min(20, numel(jobIds));
 for k = 1:cap
@@ -42,9 +52,9 @@ for k = 1:min(5, numel(skipped))
     fprintf('  SKIPPED %s\n', skipped{k});
 end
 if isempty(jobIds)
-    fprintf('VERDICT|SWEEP_SUBMIT_FAILED|planned=%d submitted=0 - nothing was queued; fix the errors above and resubmit\n', numel(parts));
+    fprintf('VERDICT|SWEEP_SUBMIT_FAILED|planned=%d submitted=0 - nothing was queued; fix the errors above and resubmit\n', n);
 else
     fprintf('next: sweep_status("%s", "")\n', sweepId);
 end
-mcp_tool_log('submit_sweep', sprintf('%s n=%d ok=%d', sweepId, numel(parts), numel(jobIds)));
+mcp_tool_log('submit_sweep', sprintf('%s n=%d ok=%d', sweepId, n, numel(jobIds)));
 end

@@ -7,6 +7,29 @@
 
 ---
 
+## 第 8 轮 — 第 7 轮修复的独立审计补刀（2026-11-28，官方基线 v0.16.2）
+
+对第 7 轮（37 工具实测 + 8 处修复）做逐行独立审计：重读全部修复 diff、grep 复核键位表与实现
+的一致性、同链路重放关键用例。第 7 轮的 8 处修复本身全部成立；审计抓出 **4 处遗漏**，全部
+修复并同链路复测（改动仅 `file_op.m` / `mcp_sweep_core.m` / `submit_sweep.m`）：
+
+| 级别 | 遗漏 | 修法 |
+|---|---|---|
+| P2 | `file_op` 第 7 轮新增的按动作键位表中 **hash 漏列 `recursive`**（L175 实际在读）——对目录 `hash` 传 `recursive` 这个合法键会被发"键未被使用"的假警告 | 键位表补上 |
+| P2 | 键位表给 **find 列了 `recursive` 但实现从未读取**——正是第 7 轮要消灭的"键被静默忽略"类，白名单反而把它合法化了 | 实现 `recursive`（默认 true 保持历史全递归；false = 仅 target 顶层，`mcp_walk(...,1)`）；默认值显式处理而不用 `truthyget`（其对缺键返回 false，会悄悄把历史默认改成仅顶层） |
+| P2 | **sweep 单槽 `'[]'` 未被守卫**：`mcp_split_json('[]')` 与 `''` 都坍缩成一个隐式 `'{}'` 槽 → 照旧提交 1 个 no-op 作业——P1（空槽假 finished）的单槽形态 | core 对整包 `'[]'` 直接路由进 EMPTY_SLOT 守卫（planned=1 skipped=1 submitted=0，VERDICT 如实报未入队） |
+| P2 | `submit_sweep` 包装层 **planned 记账与清单矛盾**：打印用 `numel(parts)`，`''` 载荷时 parts 为空但确实提交 1 个作业 → 打出 planned=0 submitted=1（清单 count=1）；`'[]'` 归一化后同样不等 | planned 统一用归一化后的 n（`''`=1、`'[]'=1`、多槽=槽数） |
+
+### 复测证据（真实链路）
+
+- `find` 缺省（不带 recursive）= 2 文件 2 命中（递归保持）；`recursive:false` = 仅顶层 1 文件
+- `hash` 目录 + `recursive:true` → 不再有假警告，2 文件全哈希
+- `submit_sweep('[]')` → planned=1 submitted=0 skipped=1 EMPTY_SLOT；`submit_sweep('')` →
+  planned=1 submitted=1 → finished（夹具按 `out=f(params)` 契约修正后 sum=7）
+- 第 7 轮多槽守卫回归：`[[1],[],[3]]` → planned=3 submitted=2 skipped=1 不变
+- `submit_sweep` lint 零发现；functions/ 60 个 `.m` error=0；代理三套件 26+17+15=58/58；
+  `--probe`（完整生产参数）37 工具/修补 1 处/幂等/exit 0
+
 ## 第 7 轮 — 全量暴力回归测试（2026-11-28，官方基线 v0.16.2）
 
 37 个工具在新工作区（fixtures 独立夹具仓 r7repo + 专用 sq_fn/slow_fn 等）逐个打到细节与边界，

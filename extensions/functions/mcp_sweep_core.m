@@ -20,6 +20,14 @@ parts = mcp_split_json(paramsJsonArray);
 % [[1],[],[3]] -> middle job class=double size=[0 0] counted as finished=3).
 % That is a caller bug, not a parameter set - reject the slot, keep the rest.
 multiSlot = numel(parts) > 1;
+% The WHOLE payload being '[]' means zero parameter sets, but split cannot
+% distinguish it from '' (both collapse into one implicit '{}' slot), so it
+% used to submit exactly one no-op job - the single-slot form of the same
+% fake-finished pollution. Route it through the EMPTY_SLOT guard instead.
+if strcmp(strtrim(mcp_str(paramsJsonArray)), '[]')
+    parts = {'[]'};
+    multiSlot = true;
+end
 if isempty(parts)
     parts = {''};
 end

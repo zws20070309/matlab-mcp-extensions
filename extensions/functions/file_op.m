@@ -312,7 +312,22 @@ switch action
         if exist(target, 'dir') == 7
             glob = '*.m';
             if isfield(o, 'glob'), glob = char(string(o.glob)); end
-            files = mcp_walk(target, glob);
+            % recursive defaults to true (the historical always-walk behaviour);
+            % false limits the search to files directly inside target. The key
+            % used to sit in this action's allowed-opts map without ever being
+            % read - exactly the silently-ignored-key class the round-7
+            % per-action validation exists to catch (caught in the round-8
+            % audit of that fix: grep showed zero o.recursive reads here).
+            % Deliberate default-true handling instead of truthyget(): that
+            % helper answers false for an absent key, which would have turned
+            % the historical always-recursive default into top-level-only.
+            rec = true;
+            if isfield(o, 'recursive'), rec = truthy(o.recursive); end
+            if rec
+                files = mcp_walk(target, glob);
+            else
+                files = mcp_walk(target, glob, 1);
+            end
             if isempty(files)
                 fprintf(['WARNING: 0 files matched glob "%s" under %s - NOTHING was searched, ' ...
                     'so matches=0 below is NOT evidence of absence (pass opts.glob, e.g. "*.json" or "*")' ...
@@ -510,7 +525,7 @@ switch action
     case {'write', 'append'}
         k = {'content'};
     case 'hash'
-        k = {'algo'};
+        k = {'algo', 'recursive'};
     case 'list'
         k = {'pattern', 'maxLines', 'recursive'};
     case 'copy'
