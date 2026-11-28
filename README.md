@@ -3,7 +3,7 @@
 [简体中文](README.md) | [English](README.en.md)
 
 [![tools](https://img.shields.io/badge/tools-37%20(5%2B32)-blue)](#特色)
-[![base](https://img.shields.io/badge/official-v0.16.0-green)](https://github.com/matlab/matlab-mcp-server/releases)
+[![base](https://img.shields.io/badge/official-v0.16.2-green)](https://github.com/matlab/matlab-mcp-server/releases)
 [![matlab](https://img.shields.io/badge/MATLAB-R2025a-orange)](#环境要求)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![tests](https://img.shields.io/badge/proxy%20suite-58%2F58-brightgreen)](#验证)
@@ -17,7 +17,7 @@
 ```
 ┌──────────────┐   stdio JSON-RPC   ┌─────────────────────────┐   stdio   ┌──────────────┐
 │  MCP 客户端   │ ◄────────────────► │ mcp-schema-fix-proxy.mjs │ ◄────────► │  官方 exe     │
-│ (任意宿主)    │   37 个工具可见      │  schema 补齐 + 占用守卫   │           │  v0.16.0     │
+│ (任意宿主)    │   37 个工具可见      │  schema 补齐 + 占用守卫   │           │  v0.16.2     │
 └──────────────┘                     └─────────────────────────┘           └──────┬───────┘
                                                                                    │
                                        extensions/mcp-jobs.json      ◄──────────────┤
@@ -56,8 +56,9 @@
 ## 环境要求
 
 - MATLAB R2025a 或更新
-- 官方 `matlab-mcp-server` **v0.16.0** windows-x64
-  （SHA-256 `7c70fdc69e7e7d4762732fede64f348b18ecbc89c3de705f9dde89a86d1883ea`）
+- 官方 `matlab-mcp-server` **v0.16.2** windows-x64
+  （SHA-256 `22c1c2bf06629dbff0f0f61c07ee95b3f9a09b622ec798dc97ad3406514b4f0a`；
+  0.16.0 验收记录见 [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md)）
 - 任意支持 `--extension-file` 自定义工具的 MCP 客户端
 - 可选：Node.js 18+（运行 schema 修复代理及其回归测试）
 
@@ -96,6 +97,7 @@
         "--matlab-root=<MATLAB安装目录>",
         "--initialize-matlab-on-startup=false",
         "--disable-telemetry=true",
+        "--log-folder=<本仓库>/extensions/logs/server",
         "--extension-file=<本仓库>/extensions/mcp-jobs.json",
         "--extension-file=<本仓库>/extensions/mcp-qa-tools.json"
       ],
@@ -108,6 +110,10 @@
 
 > `MC_WEDGE_AFTER_MS` 请设为**客户端调用超时略低**的值：该阈值表示"已越过客户端超时点，可判定为卡死"。
 > 客户端超时 60 s 时用默认 55 s；超时 120 s 时用 110 s。
+>
+> `--log-folder` 指到仓库内的目录是**有意为之**：watchdog 套接字随日志目录走，留在默认的 AppData
+> 路径在部分环境会报 "access denied for socket file"（官方 #37/#125/#117/#40 一族）；`logs/` 已在
+> `.gitignore` 内，不会污染仓库。
 
 ## 仓库结构
 
@@ -124,7 +130,8 @@ proxy.test.mjs                  schema 修补逻辑单测（26 项）
 proxy-backpressure.test.mjs     背压/丢帧/退出竞态回归（17 项）
 proxy-wedgeguard.test.mjs       占用守卫单测 + 真实代理进程集成（15 项）
 CHANGELOG.md                    逐轮变更与实测结论
-UPGRADE-0.16.0-REPORT.md        0.16.0 升级适配报告
+UPGRADE-0.16.0-REPORT.md        0.16.0 升级适配报告（历史）
+UPGRADE-0.16.2-REPORT.md        0.16.2 升级验收 + issues 全量复测
 SCHEMA-FIX-README.md            代理的设计、根因取证与安全边界
 ```
 
@@ -149,7 +156,9 @@ MATLAB 侧的工具行为回归通过工具自身完成：`check_code_tree` 全�
   `capture_app` / `list_ui` 跨调用工作时，用 `--matlab-display-mode=desktop` 启动；否则三个图工具会
   明确报出 `[<tool>:noFiguresNodesktop]` 并给出两条补救路径，而不是只回一句"No open figures"。
 - **代理层无法阻止 exe 的看门狗清理**：官方 exe 关闭时会结束它自己启动的 MATLAB 进程，代理退出
-  与之联动，因此短命的一次性调用无法用来"预热"长驻引擎（实测结论见 `UPGRADE-0.16.0-REPORT.md`）。
+  与之联动，因此短命的一次性调用无法用来"预热"长驻引擎。0.16.2 上以 mode=new / mode=auto 双模式
+  复测仍然如此（取证见 `UPGRADE-0.16.2-REPORT.md`）；占用守卫的存在正是为了掐断
+  "客户端超时 → 客户端重启服务器 → 看门狗杀 MATLAB"这条链的第一环。
 - **`check_code_tree` 的严重级别依据 `checkcode(...,'-severity')`**（实测刻度 0=info / 1=warning /
   3=error）。若某版本不支持该选项，会降级为关键词分级并在输出里打印 `NOTE` 说明依据已降级。
 

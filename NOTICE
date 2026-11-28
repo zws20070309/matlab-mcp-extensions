@@ -39,7 +39,7 @@ Original work, authored for this repository and licensed MIT (see LICENSE):
   extensions/v10_fixture/       reproducible test fixture
   extensions/docs/*.md          measurement and acceptance reports
   README.md / README.en.md / SCHEMA-FIX-README.md / CHANGELOG.md /
-  UPGRADE-0.16.0-REPORT.md
+  UPGRADE-0.16.0-REPORT.md / UPGRADE-0.16.2-REPORT.md
 
 The repository does NOT contain the official server binary.
 matlab-mcp-server-windows-x64.exe and its platform variants are matched by
@@ -95,7 +95,8 @@ because the file name carries no version information:
 
   v0.14.0 windows-x64 : 6697a8962f148628f11d93b36960235871de5614905d6a27c55341c2b83f4118
   v0.15.0 windows-x64 : a1f67dd917c5731f88399e1671ebe4f6959d2fd520c78dcaa1faf3ad37ea9518
-  v0.16.0 windows-x64 : 7c70fdc69e7e7d4762732fede64f348b18ecbc89c3de705f9dde89a86d1883ea  (current)
+  v0.16.0 windows-x64 : 7c70fdc69e7e7d4762732fede64f348b18ecbc89c3de705f9dde89a86d1883ea
+  v0.16.2 windows-x64 : 22c1c2bf06629dbff0f0f61c07ee95b3f9a09b622ec798dc97ad3406514b4f0a  (current)
 
 Always prefer the official release page over any mirror.
 

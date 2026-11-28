@@ -3,7 +3,7 @@
 [简体中文](README.md) | [English](README.en.md)
 
 [![tools](https://img.shields.io/badge/tools-37%20(5%2B32)-blue)](#highlights)
-[![base](https://img.shields.io/badge/official-v0.16.0-green)](https://github.com/matlab/matlab-mcp-server/releases)
+[![base](https://img.shields.io/badge/official-v0.16.2-green)](https://github.com/matlab/matlab-mcp-server/releases)
 [![matlab](https://img.shields.io/badge/MATLAB-R2025a-orange)](#requirements)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 [![tests](https://img.shields.io/badge/proxy%20suite-58%2F58-brightgreen)](#verification)
@@ -19,7 +19,7 @@ certifiable test pipeline.
 ```
 ┌────────────────┐   stdio JSON-RPC   ┌──────────────────────────┐   stdio   ┌───────────────┐
 │  MCP client    │ ◄────────────────► │ mcp-schema-fix-proxy.mjs │ ◄────────► │ official exe  │
-│ (any host)     │   37 tools visible  │ schema repair + guard    │           │  v0.16.0      │
+│ (any host)     │   37 tools visible  │ schema repair + guard    │           │  v0.16.2      │
 └────────────────┘                     └──────────────────────────┘           └───────┬───────┘
                                                                                      │
                                         extensions/mcp-jobs.json      ◄──────────────┤
@@ -63,8 +63,9 @@ certifiable test pipeline.
 ## Requirements
 
 - MATLAB R2025a or newer
-- Official `matlab-mcp-server` **v0.16.0** windows-x64
-  (SHA-256 `7c70fdc69e7e7d4762732fede64f348b18ecbc89c3de705f9dde89a86d1883ea`)
+- Official `matlab-mcp-server` **v0.16.2** windows-x64
+  (SHA-256 `22c1c2bf06629dbff0f0f61c07ee95b3f9a09b622ec798dc97ad3406514b4f0a`;
+  the 0.16.0 acceptance record lives in [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md), Chinese)
 - Any MCP client that supports `--extension-file` custom tools
 - Optional: Node.js 18+ (to run the schema-repair proxy and its regression suites)
 
@@ -103,6 +104,7 @@ certifiable test pipeline.
         "--matlab-root=<MATLAB install dir>",
         "--initialize-matlab-on-startup=false",
         "--disable-telemetry=true",
+        "--log-folder=<this repo>/extensions/logs/server",
         "--extension-file=<this repo>/extensions/mcp-jobs.json",
         "--extension-file=<this repo>/extensions/mcp-qa-tools.json"
       ],
@@ -116,6 +118,10 @@ certifiable test pipeline.
 > Set `MC_WEDGE_AFTER_MS` slightly **below the client's per-call timeout**: the threshold means
 > "past the client's timeout point, so this is a wedge". Use the default 55 s when the client times out
 > at 60 s, and 110 s when it times out at 120 s.
+>
+> `--log-folder` pointing into the repo is **deliberate**: the watchdog socket lives in the log folder,
+> and the default AppData location can fail with "access denied for socket file" in some environments
+> (upstream issues #37/#125/#117/#40). `logs/` is `.gitignore`d and will not pollute the repo.
 
 ## Repository layout
 
@@ -132,7 +138,8 @@ proxy.test.mjs                 schema-repair unit tests (26)
 proxy-backpressure.test.mjs    backpressure / frame-loss / exit-race regression (17)
 proxy-wedgeguard.test.mjs      guard unit tests + real proxy process integration (15)
 CHANGELOG.md                   per-round changes and measured conclusions
-UPGRADE-0.16.0-REPORT.md       0.16.0 upgrade and adaptation report
+UPGRADE-0.16.0-REPORT.md       0.16.0 upgrade and adaptation report (historical)
+UPGRADE-0.16.2-REPORT.md       0.16.2 acceptance + full upstream-issue retest (Chinese)
 SCHEMA-FIX-README.md           proxy design, root-cause evidence, safety boundaries
 ```
 
@@ -160,8 +167,10 @@ certifiable full-suite run, and `steps_run` executes a fixed-order closeout pipe
   `[<tool>:noFiguresNodesktop]` with two concrete remedies instead of a bare "No open figures".
 - **The proxy cannot prevent the exe's watchdog cleanup.** The official exe terminates the MATLAB
   process it started when the server closes, and the proxy exits together with it, so a short-lived
-  throwaway call cannot be used to "pre-warm" a long-lived engine (measured conclusion in
-  `UPGRADE-0.16.0-REPORT.md`).
+  throwaway call cannot be used to "pre-warm" a long-lived engine. Re-verified on 0.16.2 with both
+  `--matlab-session-mode=new` and `=auto` (evidence in `UPGRADE-0.16.2-REPORT.md`, Chinese); the
+  occupancy guard exists precisely to break the first link of the chain
+  "client timeout → client restarts server → watchdog kills MATLAB".
 - **`check_code_tree` grades severity with `checkcode(...,'-severity')`** (measured scale: 0=info,
   1=warning, 3=error). On a release without that option it falls back to keyword grading and prints a
   `NOTE` saying the basis was downgraded.
