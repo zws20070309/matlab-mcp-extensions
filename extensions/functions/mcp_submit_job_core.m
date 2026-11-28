@@ -43,6 +43,19 @@ end
 if ~strcmpi(ext, '.m')
     error('submit_job:badExt', '[submit_job:badExt] scriptPath must be a .m file, got: %s', scriptPath);
 end
+% Fail fast on paramsJson that cannot parse: it used to queue for ~20 s just to
+% die at the runner's jsondecode (measured 2026-11-28: '{invalid' burned a full
+% queue+worker cycle before surfacing MATLAB:json:ExpectedNameOrEnd). The
+% runner treats '' as "no parameters", so only validate non-empty payloads.
+if ~isempty(strtrim(paramsJson))
+    try
+        jsondecode(paramsJson);
+    catch e
+        error('submit_job:badParamsJson', ...
+            '[submit_job:badParamsJson] paramsJson does not parse, the job would fail at runner start: %s (%s)', ...
+            e.message, e.identifier);
+    end
+end
 attachList = {};
 attachedFiles = mcp_str(attachedFiles);
 if ~isempty(attachedFiles)

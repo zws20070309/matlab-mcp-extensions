@@ -37,6 +37,15 @@ switch mode
             disp(head(v, 5));
         elseif isstruct(v)
             fprintf('fields: %s\n', strjoin(fieldnames(v), ', '));
+        elseif isa(v, 'datetime') || isa(v, 'duration') || iscategorical(v) || isstring(v) || iscell(v)
+            % these classes had no summary branch at all - a datetime reported
+            % only class+size, while the json branch's unsupported note tells the
+            % caller to "use mode=summary" (round-7 audit). Show a bounded preview.
+            if isempty(v)
+                fprintf('value: (empty)\n');
+            else
+                disp(v(1:min(3, numel(v))));
+            end
         end
     case 'head'
         if istable(v)

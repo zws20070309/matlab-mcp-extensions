@@ -7,6 +7,74 @@
 
 ---
 
+## 第 7 轮 — 全量暴力回归测试（2026-11-28，官方基线 v0.16.2）
+
+37 个工具在新工作区（fixtures 独立夹具仓 r7repo + 专用 sq_fn/slow_fn 等）逐个打到细节与边界，
+全部走真实 MCP 链路，数值说话。
+
+### 37 工具结果（37/37 功能 PASS，附数值证据）
+
+- 内置 5：`magic(4)` min=1/max=16/mean=8.5、中文保真、`error('boom 中文')` isError；
+  参数化测试 2×2=4 TestResults 全过；check_matlab_code line/column/severity 齐全；
+  版本行 25.1.0.2943329。缺 `end` 代码块=空返回+`end` 可恢复不卡会话（官方命令窗口
+  continuation 行为，文档已载明恢复法，记 P2-0 已知边界）
+- 异步 9：三必填 schema（漏 codeFile=InputValidationError）、作业 sum=500500/prod=1024、
+  `running→cancelled`（UserCancellation）、扫描 1/4/9 对账、list_jobs 四态交叉一致、
+  evaluate_logged 56845B 落盘 sum=2001000 对账
+- 文件变量 2：file_op 14 动作全过（SHA-256 与 hashlib 逐字节一致、startLine=2 行首无吞行、
+  超界报真实 2002 行、sub 计数不符拒绝+留 .bak、json 定位"第3行第17列"）；
+  get_variable int64>2^53 输出精确字符串 9007199254740993、复数拆 real/imag、
+  混合表按列、datetime 诚实 unsupported
+- 图形会话 5：跨调用 open figures:1、list_ui 31 objects、双截图目检（sin 曲线 +
+  uifigure 中文标签）、session_reset dry-run→yes→figures 关 vars 留
+- 质量测试 9：run_tests 诚实报 1/2 与 NOT A PASS；check_code_tree severity 刻度正确
+  （broken=error）；suite_run 两本账 4/4+5/5、NOT_CERTIFIED、续跑 CERTIFIED+MULTI_TREE
+  诚实标注；steps_run 5 步链+sub 拒绝；进程计数与 pwsh `Name='MATLAB.exe'` 精确一致
+  （LIKE=10 是代理 exe+helper 污染，陷阱实锤）；resolve_capability 按函数名契约
+  parpool=AVAILABLE/lhsdesign=MISSING+许可覆盖提示
+- Simulink+GPU 7：三块模型、max=1.68294=2sin(1)、sl_compare 逐点 5.1e-15<1e-12
+  GATES 3/3、gpu_probe 5e7 样本对解析值 33.8667（1.57σ）加速 8.96x、
+  gpu_mc mean=0.3331019957≈1/3 且 `{"n":1000}`→N=1000 别名生效、
+  checkpoint "10"过/"abc"=badPeriod、restore 19/19 逐变量对账
+
+### 本轮实测发现并修复（6 文件 8 处，全部最小复现→修复→同链路复测→58/58 回归）
+
+- **P1-1** `mcp_sweep_core.m`：显式多槽参数数组里的空槽 `[]` 被静默顶替成 `{}`
+  入队成 no-op 作业且计入 finished（实测 `[[1],[],[3]]` → 中槽 size=[0 0]、finished=3）。
+  修复：多槽时空槽/`[]` 槽拒绝并入 skipped（EMPTY_SLOT），planned=3 submitted=2 skipped=1
+  如实记账，manifest 标 "(empty slot) not-submitted"
+- **P2-1** `mcp_submit_job_core.m`：坏 paramsJson（`{invalid`）提交时不校验，占队 ~21s 后
+  才在 runner 侧死于 MATLAB:json:ExpectedNameOrEnd。修复：提交时 jsondecode 试解析快速
+  失败（`[submit_job:badParamsJson]`），'' 语义不变
+- **P2-2** `file_op.m`：read 的 startLine=1 落进 tail 分支（`elseif sl > 1`），显式
+  startLine=1+maxLines 拿到的是**末尾** N 行；且 line_offset 从未处理 wantLine=1
+  （`seen==0` 永不命中）。修复：startLine 给定即正向读 + line_offset 对 wantLine≤1
+  返回 0；startLine=1 现返回前 N 行（"kept the first 4 line(s) from startLine"）
+- **P2-3** `file_op.m`：opts 键跨动作误用静默忽略（list 传 find 才认的 `glob` =
+  无过滤全量返回）。修复：新增按动作键位校验 `mcp_fileop_warn_unused_keys`，
+  误用键打 WARNING 点名
+- **P2-4** `file_op.m` find 报错文案 "opts.pattern (regex)" 与实现矛盾（pattern 还需
+  `opts.regex=true`），文案如实更正
+- **P2-5** `get_variable.m`：datetime/duration/categorical/string/cell 的 summary 只有
+  class+size（json 侧 unsupported note 却指引用 summary）。修复：summary 补有界值预览
+- **P2-6** `session_reset.m`：what 里未知 scope token（gpu/nonsense_scope）静默忽略，
+  调用方可能误以为已重置。修复：WARNING 点名 + 列出合法值
+- **P2-7** `longrun_preflight.m`：testsDir 相对路径按会话 CWD 解析（suite_run 按
+  repoRoot），CWD≠repoRoot 时假 NO-GO "0 test files"。修复：统一走
+  `mcp_repo_path(repo, ...)`；相对 "tests" 复测 4 files GO
+
+（另录 2 条不改码的实测澄清：evaluate_logged 的 code 参数按文档须单行/@@NL@@/codeFile，
+多行直发会在引擎侧拼坏 end 配对——按文档走 codeFile 即可；resolve_capability 契约是
+函数/特性名而非产品名，产品名直接 which 不到会误报 MISSING，aliasMap 覆盖 25 个常用函数。）
+
+### 收官回归
+
+- 代理三套件 **26+17+15 = 58/58**；`--probe`（完整生产参数）37 工具/修补 1 处/幂等/exit 0
+- `check_code_tree` 全树 79 files（functions/ 60 个仓库 `.m`）**error=0**
+- 测试工作区与全部夹具：`D:\Desktop\临时\matlab-fulltest-r7\`（fixtures/results/shots）
+
+---
+
 ## 第 6 轮 — 0.16.2 升级验收（2026-11-28，官方基线 v0.16.2）
 
 **纯验收轮：扩展层零代码改动。** 官方 0.16.1/0.16.2 只升依赖修 CVE（源码级取证：5 个提交全在

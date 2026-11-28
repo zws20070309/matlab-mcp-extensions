@@ -42,6 +42,11 @@ if ~isempty(strtrim(mcp_str(optsJson)))
         error('file_op:badOpts', '[file_op:badOpts] optsJson must decode to an object: %s', e.message);
     end
 end
+% Warn on option keys the chosen action ignores: "glob" on list (the filter
+% there is "pattern"; glob belongs to find's directory mode) used to be dropped
+% silently, so a caller believed they were filtering while getting the
+% unfiltered listing (round-7 audit). Per-action key map, validated below.
+mcp_fileop_warn_unused_keys(action, o);
 mcp_tool_log('file_op', sprintf('%s %s', action, target));
 enc = 'UTF-8';
 if isfield(o, 'encoding'), enc = char(string(o.encoding)); end
@@ -65,7 +70,10 @@ switch action
         end
         if isfield(o, 'cursor')
             cur = max(0, round(mcp_num(o.cursor, 0)));
-        elseif sl > 1
+        elseif sl >= 1
+            % sl==1 must also be a forward read: startLine=1 + maxLines used to
+            % fall through to the tail seek and silently return the LAST lines
+            % (caught 2026-11-28 round-7 audit; the doc says "counting from 1").
             cur = line_offset(target, sl);
         else
             % No cursor means "show me the end of this file" - the question that
@@ -107,7 +115,7 @@ switch action
             ml = max(1, round(mcp_num(o.maxLines, 200)));
             lines = regexp(txt, '\r?\n', 'split');
             if numel(lines) > ml
-                if sl > 1
+                if isfield(o, 'startLine')
                     % a forward read wants the FIRST lines of its window; keep-last
                     % would return the opposite end of the file from startLine
                     lines = lines(1:ml);
@@ -295,7 +303,7 @@ switch action
         elseif isfield(o, 'pattern')
             needle = char(string(o.pattern));
         else
-            error('file_op:badArgs', '[file_op:badArgs] find needs opts.text (literal) or opts.pattern (regex)');
+            error('file_op:badArgs', '[file_op:badArgs] find needs opts.text (literal), or opts.pattern together with opts.regex=true (regex)');
         end
         useRe = truthyget(o, 'regex');
         maxH = 40;
@@ -489,6 +497,43 @@ end
 clear c
 end
 
+function mcp_fileop_warn_unused_keys(action, o)
+% Print a WARNING naming opts keys that this specific action never reads.
+% "encoding" is honoured globally (decode + write charset), so it is always
+% allowed; every other key must belong to the action's own set.
+if ~isstruct(o) || isempty(fieldnames(o))
+    return
+end
+switch action
+    case {'read', 'tail'}
+        k = {'maxBytes', 'maxLines', 'startLine', 'cursor', 'pattern'};
+    case {'write', 'append'}
+        k = {'content'};
+    case 'hash'
+        k = {'algo'};
+    case 'list'
+        k = {'pattern', 'maxLines', 'recursive'};
+    case 'copy'
+        k = {'dst'};
+    case 'delete'
+        k = {'confirm'};
+    case 'find'
+        k = {'text', 'pattern', 'regex', 'glob', 'maxLines', 'recursive'};
+    case 'sub'
+        k = {'find', 'replace', 'expect', 'allowQuote', 'noBackup'};
+    case 'json'
+        k = {'get'};
+    otherwise  % exists / mkdir / stat take no options
+        k = {};
+end
+allowed = [k, {'encoding'}];
+unk = setdiff(fieldnames(o), allowed);
+if ~isempty(unk)
+    fprintf('WARNING: opts key(s) not used by action "%s" (ignored): %s\n', ...
+        action, strjoin(unk', ', '));
+end
+end
+
 function off = line_offset(p, wantLine)
 % Byte offset (0-based, for fseek bof) of the start of line wantLine (1-based),
 % scanned in windows so a large log is never loaded whole. Errors when the file
@@ -496,6 +541,13 @@ function off = line_offset(p, wantLine)
 % encoding-agnostic for UTF-8/ASCII (10 never appears inside a multi-byte
 % UTF-8 sequence), so no decoding is needed here. No empty return exists: a
 % short file hits the error below, so the "possibly unused" initializer is dead.
+% Line 1 starts at byte 0 - its offset cannot come out of the newline scan,
+% which only ever triggers for wantLine >= 2 (startLine=1 forward reads hit
+% this function since the round-7 startLine=1 fix).
+if wantLine <= 1
+    off = 0;
+    return
+end
 fid = fopen(p, 'rb');
 if fid < 0
     error('file_op:openFail', '[file_op:openFail] cannot open %s', p);

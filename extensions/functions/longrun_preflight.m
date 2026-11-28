@@ -65,7 +65,11 @@ if ~isempty(repo) && exist(repo, 'dir') == 7
     fprintf('  current pwd = %s  (derive a scratch dir under it, not the repo)\n', pwd);
     d = fullfile(repo, 'tests');
     if isfield(o, 'testsDir') && ~isempty(strtrim(mcp_str(o.testsDir)))
-        d = mcp_str(o.testsDir);
+        % resolve repo-relative like suite_run and evidenceFile below: a bare
+        % "tests" resolved against the session CWD and reported "0 test files"
+        % with a false NO-GO whenever the CWD was not the repo root
+        % (round-7 audit: repoRoot=r7repo + cwd=fixtures -> 0 files).
+        d = mcp_repo_path(repo, mcp_str(o.testsDir));
     end
     if exist(d, 'dir') == 7
         tf = mcp_walk(d, 'test_*.m');

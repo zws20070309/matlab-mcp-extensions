@@ -15,6 +15,11 @@ if nargin < 2, paramsJsonArray = ''; end
 tag = mcp_str(tag);
 name = mcp_str(name);
 parts = mcp_split_json(paramsJsonArray);
+% An explicit multi-slot list containing an empty/'[]' slot used to submit a
+% no-op job that "finished" with empty output (measured 2026-11-28:
+% [[1],[],[3]] -> middle job class=double size=[0 0] counted as finished=3).
+% That is a caller bug, not a parameter set - reject the slot, keep the rest.
+multiSlot = numel(parts) > 1;
 if isempty(parts)
     parts = {''};
 end
@@ -25,6 +30,10 @@ skipped = {};
 paramsUsed = cell(1, numel(parts));
 for k = 1:numel(parts)
     pj = strtrim(parts{k});
+    if multiSlot && (isempty(pj) || strcmp(pj, '[]'))
+        skipped{end+1} = sprintf('#%d EMPTY_SLOT %.60s (empty params slot submits a no-op job; pass a value or drop the slot)', k, parts{k}); %#ok<AGROW>
+        continue
+    end
     if isempty(pj)
         pj = '{}';
     end

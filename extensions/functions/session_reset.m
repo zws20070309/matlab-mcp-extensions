@@ -35,6 +35,14 @@ if any(strcmp(items, 'all'))
     items = [items, {'figures', 'models', 'pool', 'timers'}];
 end
 items = unique(items(:)');
+% Unknown scope tokens used to vanish silently: {"what":"figures,gpu,nonsense"}
+% cleared figures while "gpu"/"nonsense" matched nothing and printed nothing,
+% so the caller could believe a gpu reset happened (round-7 audit). Name them.
+unkScope = setdiff(items, {'all', 'figures', 'models', 'pool', 'timers', 'vars'});
+if ~isempty(unkScope)
+    fprintf('WARNING: unknown scope token(s) ignored (no action taken for them): %s; valid: all, figures, models, pool, timers, vars\n', ...
+        strjoin(unkScope, ', '));
+end
 doit = strcmp(lower(strtrim(mcp_str(confirm))), 'yes');
 if ~doit
     fprintf('DRY RUN - would reset: %s (rerun with confirm="yes")\n', strjoin(items, ', '));
