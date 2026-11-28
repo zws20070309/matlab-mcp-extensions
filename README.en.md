@@ -46,8 +46,14 @@ certifiable test pipeline.
 - **Evidence-oriented output.** Every tool returns facts you can check, not a claim that something
   happened: jobs persist `done.json` / `run.log`; test suites report tree digests and two independent
   accounts (files on disk, cases executed); simulations come with a self-check of the captured signal
-  (n / min / max / mean); file writes return a SHA-256. Tools also refuse to overstate: `suite_run`
-  will not certify coverage when no `counts.json` is present to prove it.
+  (n / min / max / mean); file writes return a SHA-256; sweeps account planned / submitted / skipped.
+  Tools also refuse to overstate: `suite_run` will not certify coverage without a `counts.json` to
+  prove it, and `submit_sweep` reports `SWEEP_SUBMIT_FAILED` when nothing was queued.
+- **Garbage input is named at the entrance.** `file_op` validates opts keys per action (a misused key
+  gets a WARNING naming it, never silent absorption); empty slots / an all-`'[]'` payload in a sweep
+  parameter array are rejected into `skipped` instead of becoming no-op jobs that "finished" with
+  empty output; `submit_job` trial-parses `paramsJson` at submit time, so bad JSON no longer burns a
+  full queue cycle before dying.
 - **Long-run friendly.** The `eval_async` + `job_status` async flow, `suite_run` sharding with a time
   budget and resume-by-`runId`, and `mcp_budget_guard` early warnings all exist so that no single call
   can wedge the whole session.
@@ -57,8 +63,8 @@ certifiable test pipeline.
   (design and safety boundaries: [SCHEMA-FIX-README.md](SCHEMA-FIX-README.md), Chinese).
 - **Engine-occupancy guard** (same proxy). When the previous call has been in flight past a threshold,
   a new call returns a diagnosis immediately instead of queueing for a timeout, and logs a
-  CALL / SLOW / REFUSED ledger to `extensions/logs/proxy_calls.log`. Head-of-line-blocking incidents no
-  longer have to be reconstructed from session transcripts.
+  CALL / SLOW / REFUSED ledger to `extensions/logs/proxy_calls.log`. It breaks the first link of the
+  chain "client timeout → client restarts server → watchdog kills MATLAB".
 
 ## Requirements
 
@@ -132,12 +138,12 @@ extensions/
   mcp-qa-tools.json    registry 2 (session/testing/Simulink/environment/pipeline, 16 tools)
   tools/*.js           registry maintenance scripts
   v10_fixture/         reproducible test fixture
-  docs/                per-round measurement and acceptance records
+  docs/                measurement and acceptance records
 mcp-schema-fix-proxy.mjs       schema-repair proxy + engine-occupancy guard
 proxy.test.mjs                 schema-repair unit tests (26)
 proxy-backpressure.test.mjs    backpressure / frame-loss / exit-race regression (17)
 proxy-wedgeguard.test.mjs      guard unit tests + real proxy process integration (15)
-CHANGELOG.md                   per-round changes and measured conclusions
+CHANGELOG.md                   changes and measured conclusions, by date
 UPGRADE-0.16.0-REPORT.md       0.16.0 upgrade and adaptation report (historical)
 UPGRADE-0.16.2-REPORT.md       0.16.2 acceptance + full upstream-issue retest (Chinese)
 SCHEMA-FIX-README.md           proxy design, root-cause evidence, safety boundaries
@@ -152,18 +158,23 @@ node proxy-backpressure.test.mjs
 node proxy-wedgeguard.test.mjs
 
 # Live self-check: start the official exe, handshake, report schema defects before/after
+# (production args such as --extension-file are required, otherwise only the 5 built-in
+# tools are visible)
 node mcp-schema-fix-proxy.mjs --probe -- <official exe> [original args...]
 ```
 
 Tool behaviour on the MATLAB side is regression-tested by the tools themselves: `check_code_tree`
-lints the whole tree, `run_tests` runs test files, `suite_run` performs a budgeted, tree-fingerprinted,
-certifiable full-suite run, and `steps_run` executes a fixed-order closeout pipeline.
+lints the whole tree (the 60 `.m` files must stay at 0 errors), `run_tests` runs test files
+(and never reports an empty suite as green), `suite_run` performs a budgeted, tree-fingerprinted,
+certifiable full-suite run, and `steps_run` executes a fixed-order closeout pipeline. Handy numeric
+anchors: `sl_sim` (Sine→Gain=2, StopTime=1) peaks at max=2·sin(1)≈1.68294; `gpu_mc` (u² mapping)
+converges to mean≈1/3≈0.3331; sweeps over [1][2][3] reconcile to squares 1/4/9; `get_variable`
+emits int64 values beyond 2^53 as exact decimal strings.
 
-## Known boundaries
+## Known boundaries & measured semantics
 
-- **Figures do not survive across calls in `nodesktop` display mode** (official exe behaviour, not
-  fixable in this layer). Measured on 0.16.2: the default is back to `desktop`, so cross-call figures
-  work out of the box (at the cost of a visible MATLAB desktop window); pass an explicit
+- **Since 0.16.2 the default display mode is `desktop`**: figures survive across calls out of the box
+  (at the cost of a visible MATLAB desktop window); pass an explicit
   `--matlab-display-mode=nodesktop` for the headless semantics, where `capture_figure` /
   `capture_app` / `list_ui` report `[<tool>:noFiguresNodesktop]` with two concrete remedies instead
   of a bare "No open figures".
@@ -176,6 +187,12 @@ certifiable full-suite run, and `steps_run` executes a fixed-order closeout pipe
 - **`check_code_tree` grades severity with `checkcode(...,'-severity')`** (measured scale: 0=info,
   1=warning, 3=error). On a release without that option it falls back to keyword grading and prints a
   `NOTE` saying the basis was downgraded.
+- **Three measured contracts**: `evaluate_matlab_code` with an incomplete block does not error
+  immediately — it returns empty while the engine buffers in continuation mode (the session stays
+  alive; sending the missing `end` recovers); `evaluate_logged`'s `code` parameter is single-line —
+  multi-line code goes through `codeFile` (or `@@NL@@` markers); `resolve_capability` expects
+  **function names** (`parpool`, `lhsdesign`, …), not product names — a product name is reported
+  MISSING.
 
 ## License & attribution
 

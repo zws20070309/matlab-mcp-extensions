@@ -1,6 +1,6 @@
 # 0.16.2 升级验收报告（2026-11-28）
 
-承接 [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md)。本轮是**纯验收轮**：官方 0.16.1 / 0.16.2
+承接 [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md)。本次是**纯验收**：官方 0.16.1 / 0.16.2
 没有工具代码改动，扩展层 **零代码修复**，全部工作是"接入 → 暴力实测 → issues 全量复测 → 文档与基线更新"。
 
 ## 官方两版改了什么（取证）
@@ -37,9 +37,9 @@
 
 ### checkpoint 两用例的"差异"是修复生效的确认
 
-旧基线里 `enable_checkpoint` 开/关两用例是第 4 轮修复前的 P1 失败
+旧基线里 `enable_checkpoint` 开/关两用例是此前修复前的 P1 失败
 （`type: 10 has type "string", want "number"`）。本轮在 **0.16.2 上通过**，并在**现役 0.16.0 +
-修复后注册表**上补跑同样通过、输出逐字一致——两版本行为对齐，第 4 轮修复继续有效。
+修复后注册表**上补跑同样通过、输出逐字一致——两版本行为对齐，该修复继续有效。
 
 ### 补充覆盖：异步作业 / 扫描 / 双取消 / GPU 采样（12/12）
 
@@ -89,7 +89,7 @@
 | #63 让 agent 看到图（open） | **已覆盖** | desktop 模式 13/13，跨调用出图 + 两张截图目检通过 |
 | #23 命令历史（open） | **已覆盖** | `tools.log` 审计流水 + `evaluate_logged` 全量日志 |
 | #31 MATLAB 启动执行代码 `-r`（open） | 上游 workaround **实测生效** | `startup.m` + `--initial-working-folder`：会话首调用即见 `MARKER=STARTUP_RAN_31`、pwd 正确 |
-| #29 把 analyzer 结果带给 agent（open） | **已覆盖** | `check_matlab_code` 返回带 `severity` 的 JSON、`check_code_tree` 全树分级（第 5 轮起用官方 `-severity` 刻度） |
+| #29 把 analyzer 结果带给 agent（open） | **已覆盖** | `check_matlab_code` 返回带 `severity` 的 JSON、`check_code_tree` 全树分级（已改用官方 `-severity` 刻度） |
 | #22 打开/关闭 MATLAB 桌面（open） | 功能请求（上游 roadmap） | 本层对应能力：`--matlab-display-mode=desktop` |
 
 ### 其余 issue 的归档口径（逐条过目，本机不适用）

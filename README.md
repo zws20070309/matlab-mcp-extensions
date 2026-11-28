@@ -42,16 +42,20 @@
 ## 特色
 
 - **证据导向输出**：每个工具返回可核对的事实，而不是"已完成"。作业落盘 `done.json` / `run.log`；
-  测试套件给树指纹与覆盖两本账；仿真给信号自检（n / min / max / mean）；文件操作给 SHA-256。
-  工具自己也会在结论不成立时明说（例如 `suite_run` 在缺少 `counts.json` 时拒绝声称覆盖已证明）。
+  测试套件给树指纹与覆盖两本账；仿真给信号自检（n / min / max / mean）；文件操作给 SHA-256；
+  扫描给 planned / submitted / skipped 三项对账。工具也会在结论不成立时明说（例如 `suite_run`
+  在缺少 `counts.json` 时拒绝声称覆盖已证明，`submit_sweep` 无作业入队时给 `SWEEP_SUBMIT_FAILED`）。
+- **垃圾输入在入口被点名**：`file_op` 的 opts 键按动作校验（误用键 WARNING 点名，不静默忽略）；
+  扫描参数数组的空槽 / `'[]'` 载荷拒收进 `skipped`，不再变成"跑完但输出为空"的假 finished 作业；
+  `submit_job` 的 `paramsJson` 在提交期试解析，坏 JSON 不再占完一整轮队列才死。
 - **长任务友好**：`eval_async` + `job_status` 异步流；`suite_run` 分片 + 时间预算 + 可续跑（同 `runId`）；
   `mcp_budget_guard` 对超窗调用提前预警。目标是不让一次调用把整个会话拖死。
 - **schema 修复代理**：`mcp-schema-fix-proxy.mjs` 是可选的 stdio JSON-RPC 代理，为严格校验的 AI 服务商
   补齐官方 exe 的 schema 缺陷，并为内置工具追加实测得到的超时语义。只增不改、幂等、未修改帧逐字节透传
   （详见 [SCHEMA-FIX-README.md](SCHEMA-FIX-README.md)）。
 - **引擎占用守卫**（同上代理）：上一个调用在途超过阈值时，新调用立即返回诊断而非排队空等，
-  并在 `extensions/logs/proxy_calls.log` 留下 CALL / SLOW / REFUSED 台账。队头阻塞事故不再需要
-  从会话记录反推。
+  并在 `extensions/logs/proxy_calls.log` 留下 CALL / SLOW / REFUSED 台账。它掐断的是
+  "客户端超时 → 客户端重启服务器 → 看门狗杀 MATLAB"这条链的第一环。
 
 ## 环境要求
 
@@ -129,7 +133,7 @@ mcp-schema-fix-proxy.mjs        schema 修复代理 + 引擎占用守卫
 proxy.test.mjs                  schema 修补逻辑单测（26 项）
 proxy-backpressure.test.mjs     背压/丢帧/退出竞态回归（17 项）
 proxy-wedgeguard.test.mjs       占用守卫单测 + 真实代理进程集成（15 项）
-CHANGELOG.md                    逐轮变更与实测结论
+CHANGELOG.md                    变更与实测结论（按日期编排）
 UPGRADE-0.16.0-REPORT.md        0.16.0 升级适配报告（历史）
 UPGRADE-0.16.2-REPORT.md        0.16.2 升级验收 + issues 全量复测
 SCHEMA-FIX-README.md            代理的设计、根因取证与安全边界
@@ -144,24 +148,31 @@ node proxy-backpressure.test.mjs
 node proxy-wedgeguard.test.mjs
 
 # 真实链路自检：启动官方 exe、握手、报告修补前后的 schema 缺陷数
+# （--extension-file 等生产参数必须带上，否则只有 5 个内置工具）
 node mcp-schema-fix-proxy.mjs --probe -- <官方 exe> [原参数...]
 ```
 
-MATLAB 侧的工具行为回归通过工具自身完成：`check_code_tree` 全树 lint、`run_tests` 跑测试文件、
-`suite_run` 做带预算与树指纹的认证式全量回归、`steps_run` 跑固定顺序的收尾流水线。
+MATLAB 侧的工具行为回归通过工具自身完成：`check_code_tree` 全树 lint（60 个 `.m` 应 0 error）、
+`run_tests` 跑测试文件（0 用例绝不报绿）、`suite_run` 做带预算与树指纹的认证式全量回归、
+`steps_run` 跑固定顺序的收尾流水线。常用数值锚点：`sl_sim`（Sine→Gain=2，StopTime=1）
+输出 max=2·sin(1)≈1.68294；`gpu_mc`（u² 映射）mean≈1/3≈0.3331；扫描 `[1][2][3]` 平方
+对账 1/4/9；`get_variable` 的 int64>2^53 以精确十进制字符串无损输出。
 
-## 已知边界
+## 已知边界与实测语义
 
-- **`nodesktop` 显示模式下图形不跨调用存活**（官方 exe 行为，非本层可修）。0.16.2 实测默认已回到
-  `desktop`（图形跨调用直接可用，会带起 MATLAB 桌面窗口）；显式传 `--matlab-display-mode=nodesktop`
-  得到无桌面语义时，`capture_figure` / `capture_app` / `list_ui` 会明确报出
-  `[<tool>:noFiguresNodesktop]` 并给出两条补救路径，而不是只回一句"No open figures"。
+- **0.16.2 起 display mode 默认 `desktop`**：图形跨调用存活开箱即用（会带起 MATLAB 桌面窗口）；
+  显式传 `--matlab-display-mode=nodesktop` 得到无桌面语义，此时 `capture_figure` / `capture_app` /
+  `list_ui` 会明确报出 `[<tool>:noFiguresNodesktop]` 并给出两条补救路径，而不是只回一句"No open figures"。
 - **代理层无法阻止 exe 的看门狗清理**：官方 exe 关闭时会结束它自己启动的 MATLAB 进程，代理退出
   与之联动，因此短命的一次性调用无法用来"预热"长驻引擎。0.16.2 上以 mode=new / mode=auto 双模式
   复测仍然如此（取证见 `UPGRADE-0.16.2-REPORT.md`）；占用守卫的存在正是为了掐断
   "客户端超时 → 客户端重启服务器 → 看门狗杀 MATLAB"这条链的第一环。
 - **`check_code_tree` 的严重级别依据 `checkcode(...,'-severity')`**（实测刻度 0=info / 1=warning /
   3=error）。若某版本不支持该选项，会降级为关键词分级并在输出里打印 `NOTE` 说明依据已降级。
+- **三个实测契约**：`evaluate_matlab_code` 发送缺 `end` 的代码块不会立刻报错，而是空返回进入
+  continuation 模式（会话不卡，补上 `end` 即恢复）；`evaluate_logged` 的 `code` 参数是单行契约，
+  多行代码走 `codeFile`（或用 `@@NL@@` 标记换行）；`resolve_capability` 吃**函数名**（`parpool`、
+  `lhsdesign` 这类入口），不是产品名，产品名会被判 MISSING。
 
 ## 许可与归属
 
