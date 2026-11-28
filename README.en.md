@@ -162,9 +162,11 @@ certifiable full-suite run, and `steps_run` executes a fixed-order closeout pipe
 ## Known boundaries
 
 - **Figures do not survive across calls in `nodesktop` display mode** (official exe behaviour, not
-  fixable in this layer). Start with `--matlab-display-mode=desktop` if `capture_figure` /
-  `capture_app` / `list_ui` must see figures created by an earlier call; otherwise those tools report
-  `[<tool>:noFiguresNodesktop]` with two concrete remedies instead of a bare "No open figures".
+  fixable in this layer). Measured on 0.16.2: the default is back to `desktop`, so cross-call figures
+  work out of the box (at the cost of a visible MATLAB desktop window); pass an explicit
+  `--matlab-display-mode=nodesktop` for the headless semantics, where `capture_figure` /
+  `capture_app` / `list_ui` report `[<tool>:noFiguresNodesktop]` with two concrete remedies instead
+  of a bare "No open figures".
 - **The proxy cannot prevent the exe's watchdog cleanup.** The official exe terminates the MATLAB
   process it started when the server closes, and the proxy exits together with it, so a short-lived
   throwaway call cannot be used to "pre-warm" a long-lived engine. Re-verified on 0.16.2 with both

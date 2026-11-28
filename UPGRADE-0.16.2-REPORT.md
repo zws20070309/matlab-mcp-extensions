@@ -62,6 +62,16 @@
 
 26 + 17 + 15 = **58/58 全绿**（本轮零代理改动，例行复跑确认）。
 
+### 重启后现役链路复验（客户端重启切换真实验证）
+
+- 7 个服务器实例日志全部 `v0.16.2`，watchdog 套接字落在新 `--log-folder` 目录；
+  进程树 node 代理 → 0.16.2 exe → watchdog/启动器 → 引擎，`feature('getpid')` 逐级对上。
+- **实测发现：0.16.2 不带 `--matlab-display-mode` 时默认回到 `desktop`**（MATLAB 以 `-desktop`
+  拉起，日志配置态 `MATLABDisplayMode:"desktop"`），不再是 0.16.0 的 nodesktop。
+  现役链路验证图形跨调用存活：调用 1 建 "RestartCheck" 图 → 下一个调用 `session_info` 即列出，
+  无需再显式传 `--matlab-display-mode=desktop`。代价是会话会带起一个 MATLAB 桌面窗口；
+  仍要无桌面的旧语义就显式传 `--matlab-display-mode=nodesktop`。
+
 ## 官方 issues 全量复测（0.16.2 实测取证）
 
 ### 复现/复测到的关键结论

@@ -152,9 +152,10 @@ MATLAB 侧的工具行为回归通过工具自身完成：`check_code_tree` 全�
 
 ## 已知边界
 
-- **`nodesktop` 显示模式下图形不跨调用存活**（官方 exe 行为，非本层可修）。需要 `capture_figure` /
-  `capture_app` / `list_ui` 跨调用工作时，用 `--matlab-display-mode=desktop` 启动；否则三个图工具会
-  明确报出 `[<tool>:noFiguresNodesktop]` 并给出两条补救路径，而不是只回一句"No open figures"。
+- **`nodesktop` 显示模式下图形不跨调用存活**（官方 exe 行为，非本层可修）。0.16.2 实测默认已回到
+  `desktop`（图形跨调用直接可用，会带起 MATLAB 桌面窗口）；显式传 `--matlab-display-mode=nodesktop`
+  得到无桌面语义时，`capture_figure` / `capture_app` / `list_ui` 会明确报出
+  `[<tool>:noFiguresNodesktop]` 并给出两条补救路径，而不是只回一句"No open figures"。
 - **代理层无法阻止 exe 的看门狗清理**：官方 exe 关闭时会结束它自己启动的 MATLAB 进程，代理退出
   与之联动，因此短命的一次性调用无法用来"预热"长驻引擎。0.16.2 上以 mode=new / mode=auto 双模式
   复测仍然如此（取证见 `UPGRADE-0.16.2-REPORT.md`）；占用守卫的存在正是为了掐断

@@ -21,6 +21,8 @@ go.mod/Makefile/本地化文档/系统测试），本轮全部工作是实测确
   `cancelled`、`gpu_mc` 真机 GPU（RTX 5060）mean=0.333102≈1/3
 - desktop 模式 13/13：图形跨调用存活、双截图目检通过
 - 代理三套件 58/58；`check_code_tree` 全树 60 个 `.m` 维持 0 error
+- 重启切换实测：现役链路 7 实例日志全 `v0.16.2`、`--log-folder` 套接字生效；
+  **0.16.2 默认 display mode 回到 `desktop`**（图形跨调用开箱可用，与 0.16.0 的 nodesktop 不同）
 
 ### issues 全量复测（详见验收报告）
 
