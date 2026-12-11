@@ -160,3 +160,18 @@ request = struct('requestId', 'matlab_mcp_server', ...
 - 代理回归：`proxy.test.mjs` / `proxy-backpressure.test.mjs` /
   `proxy-wedgeguard.test.mjs` / `proxy-eval-isolation.test.mjs`
 - 本机链路：`extensions/logs/server/` 下服务器日志为 v0.17.0，`--log-folder` 套接字正常。
+
+## 8. 重启后现役链路复验（2026-12-11 20:31 起）
+
+生产配置（`config.json`：代理 + 仓库根 0.17.0 + `--log-folder` + 两个注册表）重启后实测：
+
+- 新起的服务器进程启动时间 20:31:57–20:32:00，`server-*.log` 均记录
+  `github.com/matlab/matlab-mcp-server v0.17.0`。
+- 真实 MCP 调用通过：`evaluate_matlab_code` 返回 `U0170_LIVE=170 pid=4580`；
+  `get_variable` 对 `magic(3)` 返回 min=1 / max=9 / mean=5；
+  `detect_matlab_toolboxes` 返回 110 个产品与 R2025a。
+- #130 隔离在现役会话生效：`matlab-session-739805698-3104252383/+matlab_mcp/mcpEval.m`
+  已带唯一键 `matlab_mcp_server_mcpfix_38024_mxiytvsi_11cmz3q`，代理日志在
+  12:33:08Z 记录 `ISOLATION patched`；同目录其他会话的键互不相同。
+- 说明：升级前启动的另一个客户端进程仍映射旧映像，需该客户端自行重启后才会切到
+  0.17.0；本仓库与 ZCode 链路已完整运行在 0.17.0。
