@@ -186,8 +186,10 @@ MATLAB 侧的工具行为回归通过工具自身完成：`check_code_tree` 全�
   缺文件、错扩展名分别返回 `path validation failed: ...` 的明确原因，不再有模糊报错。
 - **`check_code_tree` 的严重级别依据 `checkcode(...,'-severity')`**（实测刻度 0=info / 1=warning /
   3=error）。若某版本不支持该选项，会降级为关键词分级并在输出里打印 `NOTE` 说明依据已降级。
-- **实测语义**：`evaluate_matlab_code` 发送缺 `end` 的代码块在 0.17.0 上会立刻报
-  `至少缺少一个 END`（会话保持可用；随后发裸 `end` 会报 `非法使用保留关键字`，直接发新代码即可）；
+- **实测语义**：`evaluate_matlab_code` 发送缺 `end` 的代码块，0.17.0 的行为随 display mode 不同——
+  `nodesktop` 下立刻报 `至少缺少一个 END`（随后裸 `end` 报 `非法使用保留关键字`，直接发新代码即可）；
+  `desktop`（默认）下仍是 continuation：返回空内容，补发裸 `end` 会执行缓冲块并恢复正常。
+  两种模式会话都不会卡死；
   `evaluate_logged` 的 `code` 参数是单行契约，多行代码走 `codeFile`（或用 `@@NL@@` 标记换行）；
   `resolve_capability` 吃**函数名**（`parpool`、`lhsdesign` 这类入口），不是产品名，产品名会被判 MISSING。
 

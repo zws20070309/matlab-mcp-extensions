@@ -134,7 +134,7 @@ request = struct('requestId', 'matlab_mcp_server', ...
 | issue | 状态 | 本次实测 |
 |---|---|---|
 | #130 并发串话 | **open；本仓库已用代理修复** | 0.17.0 仍 9/12 串话；隔离后 0/8，见上 |
-| #123 缺 `end` 卡会话 | **已改善** | 0.17.0 直接报 `至少缺少一个 END`（约 11s），会话继续可用；随后裸 `end` 报 `非法使用保留关键字`，直接发新代码即可。不再需要 continuation 恢复流程 |
+| #123 缺 `end` 卡会话 | **已改善（随 display mode 分化）** | `nodesktop`：直接报 `至少缺少一个 END`（约 11–18s），会话继续可用；随后裸 `end` 报 `非法使用保留关键字`，直接发新代码即可。`desktop`（默认）：仍是空返回 + continuation，补发裸 `end` 执行缓冲块并恢复；两种模式都不再需要特殊恢复流程 |
 | #132 existing attach 静默失败 | **按官方步骤验证通过** | R2025a：工具箱加入路径 + `shareMATLABSession()` + MATLAB 空闲 → `existing`/`auto` 均 attach 成功并执行代码。旧 `sessionDetails.json` 指向已删除证书、或工具箱未注册（`installedToolboxes`=0、`shareMATLABSession` 不在路径）是复现条件；服务器 debug 日志会显示会话目录权限检查失败。attach 后关闭服务器，共享 MATLAB 存活 |
 | #126 watchdog 杀 MATLAB | 已知行为，未变 | `new` 模式关闭服务器仍结束它启动的 MATLAB；占用守卫继续作为对策。`auto` attach 到共享会话时不误杀 |
 | #133 watchdog socket 拒绝访问 | duplicate（#37/#125/#117 族） | 本机默认临时目录启动正常；`--log-folder` 指向仓库内目录的缓解继续有效 |
@@ -148,7 +148,8 @@ request = struct('requestId', 'matlab_mcp_server', ...
   `matlab-display-mode` 均不可与 `existing` 同时出现；且仍是一次报一个。
 - 0.17.0 默认 display mode 仍是 `desktop`（图形跨调用开箱可用）。
 - `auto` 模式可 attach 到共享会话；关闭服务器后共享 MATLAB 存活（`attach_lifetime`）。
-- 缺 `end` 的行为从“空返回 + continuation”变为“明确报错且会话可用”，README 已同步。
+- 缺 `end` 的行为随 display mode 分化：`nodesktop` 明确报错且会话可用；`desktop`（默认）仍是
+  空返回 + continuation（补发 `end` 执行缓冲块）。README 已按两种模式同步。
 
 ## 7. 证据与产物
 

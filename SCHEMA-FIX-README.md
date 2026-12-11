@@ -205,6 +205,8 @@ eval_async / list_jobs）的 description **只增不改**地追加两类实测�
    命令窗口进入续行模式，其后**一切**工具调用返回空文本且无错误、无磁盘副作用；
    恢复法：向 evaluate_matlab_code 单独发缺失的关键字（通常就是 `end`），缓冲一次性回放、引擎复活。
    实测 A/B 复现 2/2、恢复 2/2；已向上游报告：matlab/matlab-mcp-server#123。
+   0.17.0 起该陷阱只在 `desktop`（默认）成立；`nodesktop` 下改为立即报 `至少缺少一个 END`，
+   随后发裸 `end` 报非法关键字，直接发新代码即可（实测 2026-12-11，两种模式均不卡会话）。
 
 验证：`node proxy.test.mjs` 26/26、`node proxy-backpressure.test.mjs` 17/17、
 `--probe` 全链路 37 工具 + 帧级 JSON 解析确认 3/3 TRAP_DOC。

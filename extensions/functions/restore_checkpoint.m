@@ -34,11 +34,7 @@ if ~isempty(snapshot) && ~strcmp(snapshot, 'latest')
     if isempty(chosen)
         fprintf('no snapshot matching "%s". Available (newest first):\n', snapshot);
         for k = 1:min(numel(hist), 20)
-            stampK = regexp(hist(k).name, '\d{8}_\d{6}', 'once');
-            if iscell(stampK) && ~isempty(stampK)
-                stampK = stampK{1};
-            end
-            fprintf('  index=%d  stamp=%s  (%s)\n', -k, char(string(stampK)), hist(k).date);
+            fprintf('  index=%d  stamp=%s  (%s)\n', -k, stamp_from_name(hist(k).name), hist(k).date);
         end
         error('restore_checkpoint:noMatch', '[restore_checkpoint:noMatch] No snapshot matching: %s', snapshot);
     end
@@ -99,6 +95,25 @@ if ~isempty(failed)
     fprintf('failed to restore: %s\n', strjoin(failed, ', '));
 end
 
+% Restoring 0 variables is usually a surprise, not an intent: the checkpoint
+% timer can snapshot a just-cleared workspace before the user restores it, so
+% the "latest" file is empty while an older archive still holds the data.
+% Report the newest non-empty archive instead of leaving the caller to guess.
+if restored == 0
+    [j, stampTxt, savedTxt, nvars] = newest_nonempty_snapshot(hist, hd);
+    if j > 0
+        fprintf(['WARNING: the restored snapshot contains 0 variable(s). ' ...
+            'Newest non-empty snapshot: index=-%d stamp=%s taken at %s (%d variable(s)).\n'], ...
+            j, stampTxt, savedTxt, nvars);
+        fprintf(['         If you cleared the workspace on purpose, ignore this. ' ...
+            'Otherwise restore that snapshot, or disable the timer ' ...
+            '(enable_checkpoint("0")) before clearing.\n']);
+    else
+        fprintf(['WARNING: the restored snapshot contains 0 variable(s) and history ' ...
+            'has no non-empty snapshot.\n']);
+    end
+end
+
 % Report the timer state as it actually is. The previous build printed
 % "the checkpoint timer died with the previous session" unconditionally, which
 % was false whenever MATLAB had not been restarted (verified: it fired twice in
@@ -118,4 +133,58 @@ end
 fprintf(['history: %d archived snapshot(s) in %s (newest 20 kept). ' ...
     'Pass snapshot=-N or a stamp to recover an older state.\n'], ...
     numel(hist), hd);
+end
+
+function s = stamp_from_name(name)
+% Extract yyyyMMdd_HHmmss from checkpoint_<stamp>.mat. The previous build used
+% regexp(...,'once') without 'match', which returns the MATCH START INDEX (12),
+% so the listing printed stamp=12 for every row (实测 2026-12-11).
+tok = regexp(name, '\d{8}_\d{6}', 'match', 'once');
+if isempty(tok)
+    s = name;
+else
+    s = tok;
+end
+end
+
+function [idx, stamp, savedAt, nvars] = newest_nonempty_snapshot(hist, hd)
+% Newest archive whose metadata records at least one variable.
+idx = 0;
+stamp = '';
+savedAt = '';
+nvars = 0;
+for k = 1:numel(hist)
+    try
+        m = load(fullfile(hd, hist(k).name), 'mcpCheckpointMeta');
+        if ~isfield(m, 'mcpCheckpointMeta')
+            continue
+        end
+        meta = m.mcpCheckpointMeta;
+        vars = {};
+        if isfield(meta, 'variables')
+            vars = meta.variables;
+        end
+        if ischar(vars) || isstring(vars)
+            vars = cellstr(vars);
+        end
+        if isempty(vars)
+            continue
+        end
+        idx = k;
+        nvars = numel(vars);
+        if isfield(meta, 'stamp')
+            stamp = char(string(meta.stamp));
+        else
+            stamp = stamp_from_name(hist(k).name);
+        end
+        if isfield(meta, 'savedAt')
+            savedAt = char(string(meta.savedAt));
+        else
+            savedAt = char(string(hist(k).date));
+        end
+        return
+    catch
+        % A corrupt archive must not hide the rest of the history.
+    end
+end
 end

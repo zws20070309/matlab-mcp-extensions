@@ -11,8 +11,11 @@ function file_op(action, target, optsJson)
 %              "noBackup":false, "allowQuote":false}
 %   startLine (read): window starts at the beginning of line N, counting from 1;
 %   maxLines then keeps the FIRST lines of that window. Without startLine the
-%   window is the file tail and maxLines keeps the LAST lines. cursor (bytes)
+%   window is the file tail and maxLines keeps the LAST lines; a trailing line
+%   terminator is not counted as an extra line. cursor (bytes)
 %   wins when both are given.
+%   recursive (find/hash on a directory): default true (full tree);
+%   false = only files directly under target.
 %
 %   WHY: the extension layer had no file primitives at all, so every artifact a
 %   simulation produced (HDF5 manifests, resolved configs, reference tables, run
@@ -102,6 +105,19 @@ switch action
             end
         end
         pnote = '';
+        % A trailing line terminator is a separator, not an extra empty line.
+        % regexp(...,'\r?\n','split') returns a trailing '' for "a\nb\n", and the
+        % keep-last window counted it as a line: maxLines=2 returned only "b".
+        % Only line-based operations strip it; a raw read keeps the file bytes
+        % intact (no silent content change when neither pattern nor maxLines is
+        % requested). A real blank last line ("a\n\n") still leaves one ''.
+        if (isfield(o, 'pattern') || isfield(o, 'maxLines')) ...
+                && ~isempty(txt) && txt(end) == newline
+            txt(end) = [];
+            if ~isempty(txt) && txt(end) == char(13)
+                txt(end) = [];
+            end
+        end
         if isfield(o, 'pattern')
             pat = char(string(o.pattern));
             lines = regexp(txt, '\r?\n', 'split');
@@ -119,10 +135,15 @@ switch action
                     % a forward read wants the FIRST lines of its window; keep-last
                     % would return the opposite end of the file from startLine
                     lines = lines(1:ml);
-                    pnote = [pnote ' | kept the first ' num2str(ml) ' line(s) from startLine'];
+                    addNote = sprintf('kept the first %d line(s) from startLine', ml);
                 else
                     lines = lines(end-min(ml, numel(lines))+1:end);
-                    pnote = [pnote ' | capped to the last ' num2str(ml) ' line(s)'];
+                    addNote = sprintf('capped to the last %d line(s)', ml);
+                end
+                if isempty(pnote)
+                    pnote = addNote;
+                else
+                    pnote = [pnote ' | ' addNote];
                 end
                 txt = strjoin(lines, newline);
             end
@@ -171,10 +192,21 @@ switch action
     case 'hash'
         algo = 'sha256';
         if isfield(o, 'algo'), algo = lower(char(string(o.algo))); end
-        rec = false;
+        % Hash defaults to the historical full-tree walk (same deliberate
+        % default-true handling as find): an absent key must not silently turn a
+        % directory hash into a top-level-only listing.
+        rec = true;
         if isfield(o, 'recursive'), rec = truthy(o.recursive); end
-        if exist(target, 'dir') == 7 || rec
-            fl = mcp_walk(target);
+        if exist(target, 'dir') == 7
+            % recursive:false means "top-level files only" for a directory, the
+            % same contract find already honours. The flag used to be read and
+            % then ignored here: mcp_walk defaulted to full recursion, so a
+            % caller asking for one level silently got the whole tree (实测 2026-12-11).
+            if rec
+                fl = mcp_walk(target);
+            else
+                fl = mcp_walk(target, '*', 1);
+            end
             fprintf('%-70s %s\n', 'file', algo);
             for k = 1:numel(fl)
                 try

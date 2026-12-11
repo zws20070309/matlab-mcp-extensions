@@ -204,9 +204,11 @@ emits int64 values beyond 2^53 as exact decimal strings.
 - **`check_code_tree` grades severity with `checkcode(...,'-severity')`** (measured scale: 0=info,
   1=warning, 3=error). On a release without that option it falls back to keyword grading and prints a
   `NOTE` saying the basis was downgraded.
-- **Measured semantics**: on 0.17.0 an `evaluate_matlab_code` block missing `end` errors immediately
-  with `至少缺少一个 END` (the session stays usable; a bare `end` afterwards is rejected as
-  `非法使用保留关键字`; just send new code). `evaluate_logged`'s `code` parameter is single-line —
+- **Measured semantics**: on 0.17.0 an `evaluate_matlab_code` block missing `end` behaves differently
+  by display mode — in `nodesktop` it errors immediately with `至少缺少一个 END` (a bare `end`
+  afterwards is rejected as `非法使用保留关键字`; just send new code); in `desktop` (the default) it
+  stays in continuation mode: empty content, and sending a bare `end` executes the buffered block and
+  recovers. Neither mode wedges the session. `evaluate_logged`'s `code` parameter is single-line —
   multi-line code goes through `codeFile` (or `@@NL@@` markers); `resolve_capability` expects
   **function names** (`parpool`, `lhsdesign`, …), not product names — a product name is reported
   MISSING.
