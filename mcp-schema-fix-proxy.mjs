@@ -95,7 +95,7 @@
 import { spawn } from 'node:child_process'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { mkdirSync, appendFileSync, statSync, renameSync } from 'node:fs'
+import { mkdirSync, appendFileSync, statSync, renameSync, readFileSync, writeFileSync, readdirSync, existsSync, unlinkSync } from 'node:fs'
 
 /** 日志前缀。客户端收集子进程 stderr 作为诊断线索。 */
 const LOG_PREFIX = '[mcp-schema-fix]'
@@ -406,6 +406,127 @@ function wedgeGuardText(calledName, blocker, refusedCount) {
     '根治：>45s 的工作改走 eval_async + job_status（提交立即返回，不占前台引擎）。',
     '本守卫可用环境变量 MC_WEDGE_GUARD=0 关闭。',
   ].join('\n')
+}
+
+// ── 跨进程 mcpEval 隔离（0.17.0 验收实测复现的上游 #130）───────────────────────
+// 实测绘证（4 个 --matlab-session-mode=new 服务器，同时或先后发 evaluate）：
+// 每个应答里的 pid 都是本服务器自己的 MATLAB，但执行的却是另一个服务器发来的
+// 代码；串行发也照样串。上游 mcpEval.m 把 requestId / editorId / fullFilePath
+// 全写成固定字面量 'matlab_mcp_server'，多个 MATLAB 进程共用同一 Live Editor
+// 文档键，后写者覆盖先写者。官方 issue #130 给出的临时修复就是把它改成进程
+// 唯一；本代理在会话目录的副本上执行该替换（exe 内嵌模板不改，服务器每次
+// 启动都会重新生成副本，所以补丁只影响本次会话；MC_EVAL_ISOLATION=0 可关闭）。
+//
+// 关键时序：上游 greeting 在 nodesktop 下走 EvalWithCapture，MATLAB 一启动就会
+// 加载 mcpEval；「先调一个工具把 MATLAB 叫起来、再改文件」来不及（实测给文件加
+// 打印标记后不生效，证明函数已缓存）。会话目录比 MATLAB 就绪早数秒落盘，因此
+// 代理改为 200ms watch 会话目录，在 greeting 加载之前完成改写，无需任何额外调用。
+const EVAL_ISOLATION = process.env.MC_EVAL_ISOLATION !== '0'
+const ISOLATION_MARKER = 'matlab_mcp_server_mcpfix_'
+
+/** 从服务器参数里取 `--flag=value`；没有则返回 undefined。 */
+export function argvValue(args, flag) {
+  const prefix = `${flag}=`
+  for (const arg of args) {
+    if (typeof arg === 'string' && arg.startsWith(prefix)) return arg.slice(prefix.length)
+  }
+  return undefined
+}
+
+/**
+ * 把 mcpEval.m 源码里的固定编辑器键替换为进程唯一值（官方 #130 的临时修复）。
+ * 幂等：已经带隔离标记的文件原样返回。
+ * @param {string} source
+ * @param {string} unique - 只允许字母/数字/下划线，避免写出非法 MATLAB 字面量。
+ * @returns {{source: string, changed: number}}
+ */
+export function patchMcpEvalSource(source, unique) {
+  const text = String(source)
+  if (!/^[A-Za-z0-9_]+$/.test(String(unique))) {
+    throw new Error('isolation id must be [A-Za-z0-9_]+')
+  }
+  if (text.includes(ISOLATION_MARKER)) return { source: text, changed: 0 }
+  const occurrences = (text.match(/'matlab_mcp_server'/g) || []).length
+  if (occurrences === 0) return { source: text, changed: 0 }
+  return { source: text.split("'matlab_mcp_server'").join(`'${unique}'`), changed: occurrences }
+}
+
+/** 列出 log 目录下所有会话的 +matlab_mcp/mcpEval.m 副本。 */
+export function listMcpEvalFiles(logFolder) {
+  if (!logFolder) return []
+  let entries
+  try {
+    entries = readdirSync(logFolder, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  const files = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !entry.name.startsWith('matlab-session-')) continue
+    const file = join(logFolder, entry.name, '+matlab_mcp', 'mcpEval.m')
+    if (existsSync(file)) files.push(file)
+  }
+  return files
+}
+
+/** 已补丁文件 → mtime；watch 每 200ms 扫一次，没变化就不重复读盘。 */
+const ISOLATED_CACHE = new Map()
+
+/**
+ * 给 log 目录下所有尚未隔离的 mcpEval.m 副本打补丁。
+ *
+ * 隔离 ID 必须**按文件**派生，不能用代理进程的 ID：共享 log 目录时，先到的
+ * 代理会给所有兄弟会话副本打上同一个 ID，等于又让多个 MATLAB 共用编辑器键
+ * （实测共享 log 目录仍串话、R2 也不恢复，根因就在这里）。这里用文件绝对路径
+ * 的 FNV-1a 哈希做后缀，谁先补都得到每个会话各自唯一且稳定的值。
+ *
+ * @returns {{patched: number, files: string[]}}
+ */
+export function isolateSessionMcpEval(logFolder, unique, logger = () => {}) {
+  let patched = 0
+  const files = []
+  for (const file of listMcpEvalFiles(logFolder)) {
+    try {
+      // 常驻 watch 每 200ms 扫一次；已经补过且 mtime 没变就直接跳过，避免无谓读盘。
+      let mtimeMs = 0
+      try { mtimeMs = statSync(file).mtimeMs } catch { /* 刚被删除，下一轮再说 */ }
+      if (mtimeMs > 0 && ISOLATED_CACHE.get(file) === mtimeMs) continue
+      const fileUnique = `${unique}_${fnv1a(file)}`
+      const before = readFileSync(file, 'utf8')
+      const { source, changed } = patchMcpEvalSource(before, fileUnique)
+      if (changed === 0) {
+        if (mtimeMs > 0) ISOLATED_CACHE.set(file, mtimeMs)
+        continue
+      }
+      // 原子替换：多个代理可能同时补同一个共享 log 目录下的副本；直接写会让
+      // 另一个读者读到半截文件（实测出现过 "局部函数不能与脚本同名" 的坏副本）。
+      const tmp = `${file}.mcpfix-${process.pid}-${Math.random().toString(36).slice(2, 8)}`
+      writeFileSync(tmp, source, 'utf8')
+      try {
+        renameSync(tmp, file)
+      } catch (error) {
+        try { unlinkSync(tmp) } catch { /* 清理失败不碍事 */ }
+        throw error
+      }
+      patched += 1
+      files.push(file)
+      try { ISOLATED_CACHE.set(file, statSync(file).mtimeMs) } catch { /* 下次重读 */ }
+      logger(`patched ${changed} editor key(s) in ${file}`)
+    } catch (error) {
+      logger(`WARNING could not isolate ${file}: ${error?.message ?? error}`)
+    }
+  }
+  return { patched, files }
+}
+
+/** FNV-1a（32 位）→ base36；只用于把文件路径映射成稳定的短标识。 */
+function fnv1a(text) {
+  let hash = 2166136261
+  for (const ch of String(text)) {
+    hash ^= ch.codePointAt(0)
+    hash = Math.imul(hash, 16777619)
+  }
+  return (hash >>> 0).toString(36)
 }
 
 function appendBuiltinDescriptions(tools, changed, warnings) {
@@ -767,6 +888,68 @@ function runProxy(command, args) {
   /** 子进程退出码；close 与 exit 的先后顺序不保证，所以单独记着。 */
   let exitCode = 0
 
+  // ── #130 跨进程 mcpEval 隔离（watch 版）────────────────────────────────
+  // 上游 greeting 在 nodesktop 下走 EvalWithCapture，MATLAB 一启动就会加载
+  // mcpEval；所以「先调一个工具把 MATLAB 叫起来、再改文件」来不及（函数已缓存）。
+  // 实测会话目录比 MATLAB 就绪早数秒落盘：代理按 200ms 轮询，在 greeting 加载
+  // 之前改写副本即可。watch 常驻，服务器内部重启产生的新会话目录也会被补上。
+  const logFolder = argvValue(args, '--log-folder')
+  const isolation = {
+    enabled: EVAL_ISOLATION && !!logFolder,
+    unique: `${ISOLATION_MARKER}${process.pid}_${Date.now().toString(36)}`,
+    seen: new Set(),
+    timer: null,
+  }
+  function sweepIsolation() {
+    if (!isolation.enabled) return
+    try {
+      const { files } = isolateSessionMcpEval(logFolder, isolation.unique, (message) => proxyLog(`ISOLATION ${message}`))
+      for (const file of files) {
+        if (isolation.seen.has(file)) continue
+        isolation.seen.add(file)
+        proxyLog(`${new Date().toISOString()} ISOLATION patched ${file} (#130 workaround)`)
+      }
+    } catch (error) {
+      proxyLog(`${new Date().toISOString()} ISOLATION sweep failed: ${error?.message ?? error}`)
+    }
+  }
+  if (isolation.enabled) {
+    sweepIsolation()
+    isolation.timer = setInterval(sweepIsolation, 200)
+    isolation.timer.unref?.()
+  } else if (EVAL_ISOLATION) {
+    proxyLog(`${new Date().toISOString()} ISOLATION disabled: no --log-folder (cannot locate per-session mcpEval.m)`)
+  }
+
+  // client → server：逐帧过守卫。被拒绝的帧不转发，改为立刻向客户端回一个
+  // isError 的工具结果（经同一 OutputPump 写出，与 server→client 的写串行）；
+  // 转发的帧保持逐字节原样。解析失败的帧原样转发。
+  process.stdin.on('data', (chunk) => {
+    const frames = inFramer.push(chunk)
+    if (frames.length > 0) {
+      const forwarded = []
+      for (const frame of frames) {
+        const verdict = WEDGE_GUARD ? inspectClientFrame(frame, tracker) : { forward: true, tracked: null }
+        if (verdict.forward) {
+          forwarded.push(frame)
+          if (verdict.tracked) proxyLog(`${new Date().toISOString()} CALL ${verdict.tracked.name} id=${verdict.tracked.id}`)
+        } else {
+          proxyLog(`${new Date().toISOString()} REFUSED ${verdict.meta.called} blockedBy=${verdict.meta.blockerName} ageMs=${verdict.meta.blockerAgeMs} refusedCount=${verdict.meta.refusedCount}`)
+          pump.push([verdict.response])
+        }
+      }
+      if (forwarded.length > 0) {
+        const chunkOut = Buffer.concat(forwarded)
+        if (!child.stdin.write(chunkOut)) {
+          process.stdin.pause()
+          child.stdin.once('drain', () => process.stdin.resume())
+        }
+      }
+    }
+  })
+  process.stdin.on('end', () => child.stdin.end())
+  process.stdin.on('error', () => { /* 父进程消失：交给 child exit 处理 */ })
+
   // server → client：唯一需要检查方向。
   //
   // 用 OutputPump 而不是「就地循环 + break」：帧一旦从 framer 取出就必须有归宿，
@@ -826,36 +1009,6 @@ function runProxy(command, args) {
     }
   })
 
-  // client → server：逐帧过守卫。被拒绝的帧不转发，改为立刻向客户端回一个
-  // isError 的工具结果（经同一 OutputPump 写出，与 server→client 的写串行）；
-  // 转发的帧保持逐字节原样。解析失败的帧原样转发。
-  // 背压：子进程 stdin 缓冲满时暂停父进程 stdin，drain 后恢复。
-  process.stdin.on('data', (chunk) => {
-    const frames = inFramer.push(chunk)
-    if (frames.length > 0) {
-      const forwarded = []
-      for (const frame of frames) {
-        const verdict = WEDGE_GUARD ? inspectClientFrame(frame, tracker) : { forward: true, tracked: null }
-        if (verdict.forward) {
-          forwarded.push(frame)
-          if (verdict.tracked) proxyLog(`${new Date().toISOString()} CALL ${verdict.tracked.name} id=${verdict.tracked.id}`)
-        } else {
-          proxyLog(`${new Date().toISOString()} REFUSED ${verdict.meta.called} blockedBy=${verdict.meta.blockerName} ageMs=${verdict.meta.blockerAgeMs} refusedCount=${verdict.meta.refusedCount}`)
-          pump.push([verdict.response])
-        }
-      }
-      if (forwarded.length > 0) {
-        const chunkOut = Buffer.concat(forwarded)
-        if (!child.stdin.write(chunkOut)) {
-          process.stdin.pause()
-          child.stdin.once('drain', () => process.stdin.resume())
-        }
-      }
-    }
-  })
-  process.stdin.on('end', () => child.stdin.end())
-  process.stdin.on('error', () => { /* 父进程消失：交给 child exit 处理 */ })
-
   // 子进程 stderr 原样透传（客户端会收集它作为诊断线索）。
   child.stderr.on('data', (chunk) => process.stderr.write(chunk))
 
@@ -881,6 +1034,7 @@ function runProxy(command, args) {
   const finalize = () => {
     if (finalized) return
     finalized = true
+    if (isolation.timer) clearInterval(isolation.timer)
     const rest = framer.flush()
     if (rest.length > 0) pump.push([transformServerFrame(rest)])
     if (pump.pending > 0 && !process.stdout.writableEnded) pump.drainNow()

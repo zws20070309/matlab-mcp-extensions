@@ -102,7 +102,35 @@ inputSchema 逐字节相同的工具：36 / 37
 node proxy.test.mjs                  # 纯逻辑单元测试（26 项）
 node proxy-backpressure.test.mjs     # 背压/丢帧/退出竞态回归（17 项）
 node proxy-wedgeguard.test.mjs       # 引擎占用守卫：单元 + 真实代理进程集成（15 项）
+node proxy-eval-isolation.test.mjs   # #130 会话副本隔离：键替换/共享目录唯一性/watch 时序（8 项）
 ```
+
+## 第四层功能：跨进程 mcpEval 隔离（2026-12-11 追加，官方 issue #130）
+
+**实测现象**：4 个 `--matlab-session-mode=new` 服务器同时发 `evaluate_matlab_code`，
+12 次调用里 **9 次串话**——每个应答里的 pid 都是本服务器自己的 MATLAB，但执行的代码
+来自另一个服务器。串行发也会串；共享或独立 `--log-folder` 都能复现。
+
+**根因**：官方 `+matlab_mcp/mcpEval.m` 把 `requestId`、`editorId`、`fullFilePath`
+固定写成 `'matlab_mcp_server'`。多个 MATLAB 进程共用同一个 Live Editor 文档键，
+后写者覆盖先写者。官方 issue #130 给出的临时修复就是把它改成进程唯一。
+
+**代理做法**（不改 exe、不改官方代码）：
+
+1. 服务器会把 `+matlab_mcp/mcpEval.m` 复制到 `--log-folder` 下的
+   `matlab-session-*/`；代理按 200ms watch 这个目录。
+2. 在 greeting 加载该函数之前（会话目录比 MATLAB 就绪早数秒落盘），把 3 处固定键
+   替换为**按文件路径派生**的唯一 ID（FNV-1a 哈希）。按文件而不是按代理派生，是因为
+   多个代理会补同一个共享 log 目录，按代理派生会让兄弟会话拿到同一个 ID。
+3. 用「临时文件 + rename」原子替换，避免并发读者读到半截文件（实测出现过
+   “局部函数不能与脚本同名”的坏副本）。
+4. 服务器每次启动都重新生成副本，所以补丁只作用于本次会话；`MC_EVAL_ISOLATION=0`
+   整体关闭；没有 `--log-folder` 时无法定位副本，代理留一行诊断并跳过。
+
+**实测**：每服务器独立 log 目录 8/8、共享 log 目录 8/8，均 0 串话；对比不隔离时
+9/12 串话。为什么不是“先调工具启动 MATLAB 再打补丁”：greeting 在 nodesktop 下走
+`EvalWithCapture`，MATLAB 一启动就加载了 mcpEval，那时改文件已经晚了（实测打标记
+不生效）。watch 必须在加载前完成。
 
 ## 第三层功能：引擎占用守卫（2026-11-03 追加）
 

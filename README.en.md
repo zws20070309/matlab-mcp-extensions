@@ -3,14 +3,16 @@
 [简体中文](README.md) | [English](README.en.md)
 
 [![tools](https://img.shields.io/badge/tools-37%20(5%2B32)-blue)](#highlights)
-[![base](https://img.shields.io/badge/official-v0.16.2-green)](https://github.com/matlab/matlab-mcp-server/releases)
+[![base](https://img.shields.io/badge/official-v0.17.0-green)](https://github.com/matlab/matlab-mcp-server/releases)
 [![matlab](https://img.shields.io/badge/MATLAB-R2025a-orange)](#requirements)
 [![license](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
-[![tests](https://img.shields.io/badge/proxy%20suite-58%2F58-brightgreen)](#verification)
+[![tests](https://img.shields.io/badge/proxy%20suite-66%2F66-brightgreen)](#verification)
 
 An **extension layer** for the official [MATLAB MCP Server](https://github.com/matlab/matlab-mcp-server) (MathWorks).
 
-Zero changes to official code or the official binary. Tools are registered purely through the
+Zero changes to official code or the official binary (the one exception is upstream #130's
+session-local runtime copy: the proxy rewrites the fixed editor keys in `mcpEval.m` before it is
+loaded; the exe and sources are untouched). Tools are registered purely through the
 `--extension-file` mechanism, which grows the tool surface from 5 built-in tools to **37**
 (5 built-in + 32 extensions): async jobs, parameter sweeps, Simulink modelling and simulation,
 GPU sampling, file operations, figure capture, session checkpoints, code-quality gates and a
@@ -19,7 +21,7 @@ certifiable test pipeline.
 ```
 ┌────────────────┐   stdio JSON-RPC   ┌──────────────────────────┐   stdio   ┌───────────────┐
 │  MCP client    │ ◄────────────────► │ mcp-schema-fix-proxy.mjs │ ◄────────► │ official exe  │
-│ (any host)     │   37 tools visible  │ schema repair + guard    │           │  v0.16.2      │
+│ (any host)     │   37 tools visible  │ schema repair + guard    │           │  v0.17.0      │
 └────────────────┘                     └──────────────────────────┘           └───────┬───────┘
                                                                                      │
                                         extensions/mcp-jobs.json      ◄──────────────┤
@@ -65,13 +67,21 @@ certifiable test pipeline.
   a new call returns a diagnosis immediately instead of queueing for a timeout, and logs a
   CALL / SLOW / REFUSED ledger to `extensions/logs/proxy_calls.log`. It breaks the first link of the
   chain "client timeout → client restarts server → watchdog kills MATLAB".
+- **Cross-process mcpEval isolation** (same proxy, for upstream #130). With several
+  `--matlab-session-mode=new` servers evaluating at the same time, the upstream `mcpEval.m` uses a
+  fixed `requestId`/`editorId`, so different MATLAB processes share one Live Editor document; measured
+  9 of 12 concurrent calls executed another server's code. The proxy rewrites the three fixed keys in
+  the session-local copy to a per-file unique id before the greeting loads it (200ms watch), with
+  atomic replacement. Measured 0 cross-talk for separate and shared log folders. `MC_EVAL_ISOLATION=0`
+  disables it; the exe is untouched and each session regenerates its copy, so the patch is per session.
 
 ## Requirements
 
 - MATLAB R2025a or newer
-- Official `matlab-mcp-server` **v0.16.2** windows-x64
-  (SHA-256 `22c1c2bf06629dbff0f0f61c07ee95b3f9a09b622ec798dc97ad3406514b4f0a`;
-  the 0.16.0 acceptance record lives in [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md), Chinese)
+- Official `matlab-mcp-server` **v0.17.0** windows-x64
+  (SHA-256 `127f40b9d1600c50b001f8b591e677d51c0f757d33deecdf1f5c6552ae5cfbb4`;
+  acceptance records: [UPGRADE-0.17.0-REPORT.md](UPGRADE-0.17.0-REPORT.md),
+  [UPGRADE-0.16.0-REPORT.md](UPGRADE-0.16.0-REPORT.md), Chinese)
 - Any MCP client that supports `--extension-file` custom tools
 - Optional: Node.js 18+ (to run the schema-repair proxy and its regression suites)
 
@@ -139,23 +149,26 @@ extensions/
   tools/*.js           registry maintenance scripts
   v10_fixture/         reproducible test fixture
   docs/                measurement and acceptance records
-mcp-schema-fix-proxy.mjs       schema-repair proxy + engine-occupancy guard
+mcp-schema-fix-proxy.mjs       schema-repair proxy + occupancy guard + #130 session isolation
 proxy.test.mjs                 schema-repair unit tests (26)
 proxy-backpressure.test.mjs    backpressure / frame-loss / exit-race regression (17)
 proxy-wedgeguard.test.mjs      guard unit tests + real proxy process integration (15)
+proxy-eval-isolation.test.mjs  #130 isolation: key rewrite / shared-folder uniqueness / watch timing (8)
 CHANGELOG.md                   changes and measured conclusions, by date
 UPGRADE-0.16.0-REPORT.md       0.16.0 upgrade and adaptation report (historical)
-UPGRADE-0.16.2-REPORT.md       0.16.2 acceptance + full upstream-issue retest (Chinese)
+UPGRADE-0.16.2-REPORT.md       0.16.2 acceptance + full upstream-issue retest (historical, Chinese)
+UPGRADE-0.17.0-REPORT.md       0.17.0 acceptance + #130 fix + issue retest (Chinese)
 SCHEMA-FIX-README.md           proxy design, root-cause evidence, safety boundaries
 ```
 
 ## Verification
 
 ```console
-# Three proxy regression suites (58 checks total)
+# Four proxy regression suites (66 checks total)
 node proxy.test.mjs
 node proxy-backpressure.test.mjs
 node proxy-wedgeguard.test.mjs
+node proxy-eval-isolation.test.mjs
 
 # Live self-check: start the official exe, handshake, report schema defects before/after
 # (production args such as --extension-file are required, otherwise only the 5 built-in
@@ -173,23 +186,27 @@ emits int64 values beyond 2^53 as exact decimal strings.
 
 ## Known boundaries & measured semantics
 
-- **Since 0.16.2 the default display mode is `desktop`**: figures survive across calls out of the box
+- **Since 0.17.0 the default display mode is still `desktop`**: figures survive across calls out of the box
   (at the cost of a visible MATLAB desktop window); pass an explicit
   `--matlab-display-mode=nodesktop` for the headless semantics, where `capture_figure` /
   `capture_app` / `list_ui` report `[<tool>:noFiguresNodesktop]` with two concrete remedies instead
   of a bare "No open figures".
-- **The proxy cannot prevent the exe's watchdog cleanup.** The official exe terminates the MATLAB
-  process it started when the server closes, and the proxy exits together with it, so a short-lived
-  throwaway call cannot be used to "pre-warm" a long-lived engine. Re-verified on 0.16.2 with both
-  `--matlab-session-mode=new` and `=auto` (evidence in `UPGRADE-0.16.2-REPORT.md`, Chinese); the
-  occupancy guard exists precisely to break the first link of the chain
+- **The proxy cannot prevent the exe's watchdog cleanup.** With `--matlab-session-mode=new` the
+  official exe terminates the MATLAB process it started when the server closes; re-verified on
+  0.17.0 (unchanged). In `auto`/`existing` attach mode the shared MATLAB now survives the server
+  closing. The occupancy guard exists precisely to break the first link of the chain
   "client timeout → client restarts server → watchdog kills MATLAB".
+- **Attach prerequisites (`existing` / `auto`)**: run `shareMATLABSession()` from the official
+  toolbox inside MATLAB first (it writes `%APPDATA%\MathWorks\MATLAB MCP Server\v1\sessionDetails.json`
+  with the current connector certificate), keep MATLAB idle (a `pause`/long loop makes calls queue),
+  and do not pass `matlab-root` / `initial-working-folder` / `matlab-display-mode` to the server.
+  Evidence in the 0.17.0 report (Chinese).
 - **`check_code_tree` grades severity with `checkcode(...,'-severity')`** (measured scale: 0=info,
   1=warning, 3=error). On a release without that option it falls back to keyword grading and prints a
   `NOTE` saying the basis was downgraded.
-- **Three measured contracts**: `evaluate_matlab_code` with an incomplete block does not error
-  immediately — it returns empty while the engine buffers in continuation mode (the session stays
-  alive; sending the missing `end` recovers); `evaluate_logged`'s `code` parameter is single-line —
+- **Measured semantics**: on 0.17.0 an `evaluate_matlab_code` block missing `end` errors immediately
+  with `至少缺少一个 END` (the session stays usable; a bare `end` afterwards is rejected as
+  `非法使用保留关键字`; just send new code). `evaluate_logged`'s `code` parameter is single-line —
   multi-line code goes through `codeFile` (or `@@NL@@` markers); `resolve_capability` expects
   **function names** (`parpool`, `lhsdesign`, …), not product names — a product name is reported
   MISSING.

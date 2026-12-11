@@ -7,6 +7,52 @@
 
 ---
 
+## 2026-12-11 — 官方 0.17.0 升级验收与 #130 跨进程串话修复（官方基线 v0.17.0）
+
+官方 0.17.0（2026-12-10 发布）改动集中在会话管理与沙箱工作流：8 个提交覆盖
+attach 多会话管理、MATLAB proxy 传输、路径校验下移到 MATLAB、会话 ID 读取、
+userpath 助手安装/清理；发布说明另称修复了连接 MATLAB 时的会话 ID 读取。
+`tools/list` 与 0.16.2 **逐字节 0/37 差异**，风险全在行为侧。
+
+### 实测结论（全部真实链路）
+
+- **接口**：37 工具（5 内置 + 32 扩展）名称/schema/描述 0 差异
+- **74 用例主力电池**（nodesktop，含负路径）：59 通过 + 15 条预期错误路径全部按预期
+  报错；直连与经代理各跑一轮。数值锚点：`magic(4)` sum=136、参数化测试 2×2=4、
+  扫描平方 1/4/9、`sl_sim` max=2sin(1)≈1.68294、`gpu_mc` mean≈0.324（1000 样本，
+  1.0σ 内）、int64>2^53 精确十进制、checkpoint 恢复 7 变量
+- **异步作业/扫描全生命周期**：直连 19/19、经代理 19/19（提交→finished→done.json
+  sum=25；运行中 cancel_job 落 cancelled；扫描 1/4/9 对账；cancel_sweep 落 cancelled；
+  eval_async codeFile 落盘 sum=2001000）
+- **代理四套件** 26+17+15+8 = **66/66**；`--probe`（完整生产参数）37 工具、修补 1 处、
+  幂等、exit 0
+- **0.17.0 默认 display mode 仍是 `desktop`**；attach 模式验证通过且关闭服务器后
+  共享 MATLAB 存活（#109 行为改善）
+
+### 发现与处理
+
+| 级别 | 发现 | 处理 |
+|---|---|---|
+| P0 | **官方 #130 仍在**：4 个 `--matlab-session-mode=new` 服务器同时 evaluate，12 次调用 **9 次串话**——每个应答 pid 是自己的 MATLAB，执行的却是别的服务器发来的代码。根因：上游 `mcpEval.m` 把 `requestId`/`editorId`/`fullFilePath` 固定为 `'matlab_mcp_server'`，多进程共用同一 Live Editor 文档键，后写者覆盖先写者 | 代理新增**会话副本隔离**：200ms watch `--log-folder` 下的 `matlab-session-*/+matlab_mcp/mcpEval.m`，在 greeting 加载前把 3 处固定键改成**按文件派生**的唯一 ID（FNV-1a，多个代理补同一共享目录也不会撞 ID）；原子替换避免读到半截文件。复测：每服务器独立 log 目录 8/8、共享 log 目录 8/8，0 串话 |
+| P1 | 0.16.2 上「缺 `end` 代码块空返回并进入 continuation」的 #123 行为在 0.17.0 已改变：直接报 `至少缺少一个 END`，会话保持可用；随后发裸 `end` 会报 `非法使用保留关键字` | 无需仓库侧补丁；README「实测语义」同步更正 |
+| P1 | `--matlab-session-mode=existing` 在参数校验上更严格：`matlab-root` 与 `existing` 不兼容（此前已知 `initial-working-folder`/`matlab-display-mode` 也不兼容），且是逐个报 | 升级报告记录；attach 操作步骤按官方要求：先 `shareMATLABSession()`，服务器参数不带这三项 |
+| P2 | 路径校验下移到 MATLAB 后，`run_matlab_file`/`check_matlab_code` 的错误前缀变为 `path validation failed:`，相对路径、缺文件、错扩展名各有明确文案 | 行为更好，无需适配；验收用例逐条核对 |
+
+### #132 / #126 / #133 复测
+
+- **#132 attach 静默失败**：按官方文档在 R2025a 上验证通过——把工具箱加入路径后
+  在**空闲** MATLAB 里执行 `shareMATLABSession()`，`sessionDetails.json` 写入当前
+  connector 证书，服务器 `existing`/`auto` 均能 attach 并执行代码；关闭服务器后共享
+  MATLAB 存活（新 `attach_lifetime` 机制）。原 issue 的失败可归因于：会话文件指向已
+  不存在的证书（旧文件）、或工具箱未注册（`installedToolboxes` 为 0，`shareMATLABSession`
+  不在路径上）。排查路径已写入报告
+- **#126 watchdog**：`new` 模式下关闭服务器仍会结束它启动的 MATLAB（release 说明未提
+  此行为变化）；占用守卫继续作为对策。`auto` 模式 attach 到共享会话时不再误杀
+- **#133 watchdog socket 拒绝访问**：本机默认临时目录启动正常；与 #37/#125/#117 同族，
+  `--log-folder` 指向仓库内目录的缓解继续有效
+
+---
+
 ## 2026-11-28（下）— 全量实测后的独立复核收尾（官方基线 v0.16.2）
 
 对同日完成的 37 工具全量实测及其 8 处修复做逐行独立复核：重读全部修复 diff、grep 复核键位表
