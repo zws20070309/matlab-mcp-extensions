@@ -161,7 +161,7 @@ userpath 助手安装/清理；发布说明另称修复了连接 MATLAB 时的�
 
 - 代理三套件 **26+17+15 = 58/58**；`--probe`（完整生产参数）37 工具/修补 1 处/幂等/exit 0
 - `check_code_tree` 全树 79 files（functions/ 60 个仓库 `.m`）**error=0**
-- 测试工作区与全部夹具：`D:\Desktop\临时\matlab-fulltest-r7\`（fixtures/results/shots）
+- 测试工作区与全部夹具：`<test-workspace>/`（fixtures/results/shots，路径已脱敏）
 
 ---
 

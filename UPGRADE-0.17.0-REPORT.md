@@ -153,7 +153,7 @@ request = struct('requestId', 'matlab_mcp_server', ...
 
 ## 7. 证据与产物
 
-- 测试工作区：`D:\Desktop\临时\matlab-fulltest-0170\`
+- 测试工作区：`<test-workspace>/`（下列文件均相对此目录）
   - `cases_0170_full.json` / `results/res_full_v0170.json`（直连）
   - `results/res_full_v0170_proxy2.json`（经代理）
   - `results/async_proxy.log`、`results/crosstalk_*.log`、`results/attach2_*.log`
@@ -171,8 +171,8 @@ request = struct('requestId', 'matlab_mcp_server', ...
 - 真实 MCP 调用通过：`evaluate_matlab_code` 返回 `U0170_LIVE=170 pid=4580`；
   `get_variable` 对 `magic(3)` 返回 min=1 / max=9 / mean=5；
   `detect_matlab_toolboxes` 返回 110 个产品与 R2025a。
-- #130 隔离在现役会话生效：`matlab-session-739805698-3104252383/+matlab_mcp/mcpEval.m`
-  已带唯一键 `matlab_mcp_server_mcpfix_38024_mxiytvsi_11cmz3q`，代理日志在
+- #130 隔离在现役会话生效：`matlab-session-*/+matlab_mcp/mcpEval.m`
+  已带唯一键 `matlab_mcp_server_mcpfix_<pid>_<hash>`，代理日志在
   12:33:08Z 记录 `ISOLATION patched`；同目录其他会话的键互不相同。
 - 说明：升级前启动的另一个客户端进程仍映射旧映像，需该客户端自行重启后才会切到
   0.17.0；本仓库与 ZCode 链路已完整运行在 0.17.0。

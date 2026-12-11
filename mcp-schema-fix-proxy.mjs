@@ -215,7 +215,7 @@ function isUsableProperties(value) {
 // 内置工具的 description 在 exe 里硬编码，无法从 extensions 侧修改。这里在
 // tools/list 转发时对少数内置工具的 description 做 **只增不改** 的追加：把
 // "~60s 客户端超时 + 超时后引擎仍占用" 的语义写进文档，防止代理再写出
-// >60s 的前台调用（session-7ac4a2ae 因此丢了 23 次调用）。
+// >60s 的前台调用（一次事故会话因此丢了 23 次调用）。
 // 幂等：已含标记的描述不重复追加；对其他服务器/工具零影响。
 const DESCRIPTION_APPENDICES = {
   'evaluate_matlab_code': ' TIMEOUT SEMANTICS: the client times a call out at ~60s; the MATLAB engine KEEPS RUNNING an abandoned call afterwards and every other call queues behind it (head-of-line blocking). Keep foreground calls well under 45s; for longer work use eval_async+job_status, run_tests, or suite_run with shards/budgetSec. CONTINUATION-MODE TRAP: an incomplete statement (a for/if/while/switch/try block whose end is missing) puts the desktop MATLAB command window into continuation mode; every later tool call then returns EMPTY text while the engine buffers it (measured on v0.14.0, 2026-10-12). Recover by calling evaluate_matlab_code with just the missing keyword (usually end): the queued calls flush at once. Always terminate all blocks before submitting.',
@@ -227,7 +227,7 @@ const DESCRIPTION_APPENDICES = {
 };
 const DESCRIPTION_MARK = 'TIMEOUT SEMANTICS';
 
-// ── 引擎占用守卫（2026-11-03，session-7fa54c30 事故后追加）──────────────────
+// ── 引擎占用守卫（2026-11-03，一次会话事故后追加）────────────────────────────
 // 事故链（逐条实测取证，见仓库报告）：
 //   1. MCP 客户端对 tools/call 的超时通常是 ~60s 起（会话日志精确复现 60/61/62s）。
 //   2. 一个 >60s 的前台调用（实测：600-DPI exportgraphics）超时后被抛弃，
@@ -396,7 +396,7 @@ function wedgeGuardText(calledName, blocker, refusedCount) {
     `${head}`,
     `MATLAB 引擎已被上一次调用 <${blocker.name}> 占用 ${ageSec}s（${startedAt} 发出，客户端早已超时，引擎仍在执行）。`,
     '引擎是串行的：现在转发 <' + String(calledName ?? '') + '> 只会排队到同一个引擎后面，60s 后同样超时',
-    '（实测 session-7fa54c30：3 连超时、空耗 7 分钟）。',
+    '（实测一次事故会话：3 连超时、空耗 7 分钟）。',
     '处理：',
     '1) 占用方若是导出/仿真等长任务：等它完成即自行恢复，无需任何操作；',
     '2) 用宿主提供的 shell 工具探测引擎是否还活着：',
